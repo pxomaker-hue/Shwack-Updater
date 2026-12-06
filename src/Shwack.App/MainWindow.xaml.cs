@@ -34,10 +34,11 @@ public sealed record RowView(StatusRow Row)
 /// <summary>Une ligne du tableau des applis homebrew.</summary>
 public sealed record AppRowView(AppStatus Status)
 {
-    public string Name => Status.Entry.Name;
+    public string Name => Status.Name;
     public string Installed => Status.InstalledVersion ?? "—";
     public string Latest => Status.LatestTag ?? "—";
-    public string Detail => Status.Detail;
+    public string Location => Status.RelativePath ?? "—";
+    public string Detail => Status.Duplicate ? Status.Detail + "  · doublon" : Status.Detail;
 
     public string Icon => Status.State switch
     {
@@ -45,6 +46,7 @@ public sealed record AppRowView(AppStatus Status)
         AppState.UpdateAvailable => "⬆",
         AppState.NotInstalled => "＋",
         AppState.Unknown => "？",
+        AppState.NoSource => "•",
         _ => "✖",
     };
 
@@ -54,10 +56,11 @@ public sealed record AppRowView(AppStatus Status)
         AppState.UpdateAvailable => Brushes.DarkOrange,
         AppState.NotInstalled => Brushes.SteelBlue,
         AppState.Unknown => Brushes.Goldenrod,
+        AppState.NoSource => Brushes.Gray,
         _ => Brushes.Firebrick,
     };
 
-    public bool CanInstall => Status is { Asset: not null } &&
+    public bool CanInstall => Status is { Entry: not null, Asset: not null } &&
         Status.State is AppState.UpdateAvailable or AppState.NotInstalled or AppState.Unknown;
     public Visibility ActionVisibility => CanInstall ? Visibility.Visible : Visibility.Collapsed;
     public string ActionLabel => Status.State switch
@@ -325,11 +328,19 @@ public partial class MainWindow : Window
         await RunBusy(async () =>
         {
             _appStatuses = await _service.ScanAppsAsync(sd, catalog, _log);
-            AppsGrid.ItemsSource = _appStatuses.Select(s => new AppRowView(s)).ToList();
+            // Les applis installées d'abord, les mises à jour en tête ; les non installées à la fin.
+            AppsGrid.ItemsSource = _appStatuses
+                .OrderBy(s => s.State == AppState.NotInstalled ? 1 : 0)
+                .ThenByDescending(s => s.State == AppState.UpdateAvailable)
+                .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(s => new AppRowView(s)).ToList();
 
             var updates = _appStatuses.Count(s => s.State == AppState.UpdateAvailable);
-            var missing = _appStatuses.Count(s => s.State == AppState.NotInstalled);
-            AppsSummary.Text = $"{updates} mise(s) à jour · {missing} non installée(s) · {_appStatuses.Count} suivie(s).";
+            var installed = _appStatuses.Count(s => s.State != AppState.NotInstalled);
+            var noSource = _appStatuses.Count(s => s.State == AppState.NoSource);
+            var dup = _appStatuses.Count(s => s.Duplicate);
+            AppsSummary.Text = $"{installed} installée(s) · {updates} à mettre à jour · {noSource} sans source"
+                + (dup > 0 ? $" · {dup} doublon(s)" : "");
             Log("Analyse des applis terminée.");
         });
     }
@@ -341,8 +352,9 @@ public partial class MainWindow : Window
         var s = row.Status;
 
         var verb = s.State == AppState.NotInstalled ? "Installer" : "Mettre à jour";
-        if (!Confirm($"{verb} {s.Entry.Name} ({s.LatestTag}) sur {sd} ?\n\n" +
-                     $"Destination : {s.Entry.InstallPath}\n" +
+        var target = s.RelativePath ?? s.Entry?.InstallPath ?? "?";
+        if (!Confirm($"{verb} {s.Name} ({s.LatestTag}) sur {sd} ?\n\n" +
+                     $"Destination : {target}\n" +
                      $"Le fichier remplacé sera d'abord sauvegardé dans :\n{_settings.BackupDir}")) return;
 
         await RunBusy(async () => Report(await _service.UpdateAppAsync(sd, s, _log)));
@@ -362,7 +374,7 @@ public partial class MainWindow : Window
         {
             foreach (var s in todo)
             {
-                Log($"— {s.Entry.Name} —");
+                Log($"— {s.Name} —");
                 Report(await _service.UpdateAppAsync(sd, s, _log));
             }
         });

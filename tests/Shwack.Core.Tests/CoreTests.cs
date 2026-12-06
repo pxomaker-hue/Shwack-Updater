@@ -164,71 +164,93 @@ public class AppTests
     private static readonly AppCatalogEntry SampleEntry =
         new("nx-shell", "NX-Shell", "joel16", "NX-Shell", @"^NX-Shell\.nro$", "switch/NX-Shell/NX-Shell.nro");
 
+    private static readonly ReleaseAsset NroAsset = new("NX-Shell.nro", 1, "u", null);
+
     private static RawRelease Release(string tag, params string[] assetNames) =>
         new(tag, DateTimeOffset.UtcNow, "https://example/release", "",
             assetNames.Select(n => new ReleaseAsset(n, 1, "https://example/" + n, null)).ToList());
 
-    [Fact]
-    public void Classify_flags_update_when_installed_is_older()
-    {
-        var s = AppUpdater.Classify(SampleEntry, "/sd/switch/NX-Shell/NX-Shell.nro", "4.08",
-            Release("4.09", "NX-Shell.nro"), new ReleaseAsset("NX-Shell.nro", 1, "u", null));
-        Assert.Equal(AppState.UpdateAvailable, s.State);
-    }
+    private static AppStatus Installed(string? installed, RawRelease? release, ReleaseAsset? asset, bool dup = false) =>
+        AppUpdater.ClassifyInstalled(SampleEntry, "NX-Shell", "/sd/switch/NX-Shell/NX-Shell.nro",
+            "switch/NX-Shell/NX-Shell.nro", installed, release, asset, dup);
 
     [Fact]
-    public void Classify_reports_up_to_date_when_versions_match()
-    {
-        var asset = new ReleaseAsset("NX-Shell.nro", 1, "u", null);
-        var s = AppUpdater.Classify(SampleEntry, "/sd/x.nro", "4.09", Release("4.09", "NX-Shell.nro"), asset);
-        Assert.Equal(AppState.UpToDate, s.State);
-    }
+    public void Classify_flags_update_when_installed_is_older() =>
+        Assert.Equal(AppState.UpdateAvailable, Installed("4.08", Release("4.09", "NX-Shell.nro"), NroAsset).State);
 
     [Fact]
-    public void Classify_reports_not_installed_when_missing_locally()
-    {
-        var asset = new ReleaseAsset("NX-Shell.nro", 1, "u", null);
-        var s = AppUpdater.Classify(SampleEntry, null, null, Release("4.09", "NX-Shell.nro"), asset);
-        Assert.Equal(AppState.NotInstalled, s.State);
-    }
+    public void Classify_reports_up_to_date_when_versions_match() =>
+        Assert.Equal(AppState.UpToDate, Installed("4.09", Release("4.09", "NX-Shell.nro"), NroAsset).State);
 
     [Fact]
-    public void Classify_is_unknown_when_installed_version_is_unparseable()
+    public void Classify_is_unknown_when_installed_version_is_unparseable() =>
+        Assert.Equal(AppState.Unknown, Installed("build-xyz", Release("4.09", "NX-Shell.nro"), NroAsset).State);
+
+    [Fact]
+    public void Classify_is_unknown_when_nacp_is_unreadable() =>
+        Assert.Equal(AppState.Unknown, Installed(null, Release("4.09", "NX-Shell.nro"), NroAsset).State);
+
+    [Fact]
+    public void Classify_errors_when_no_asset_matches() =>
+        Assert.Equal(AppState.Error, Installed("4.08", Release("4.09", "autre-chose.zip"), asset: null).State);
+
+    [Fact]
+    public void Classify_keeps_the_duplicate_flag()
     {
-        var asset = new ReleaseAsset("NX-Shell.nro", 1, "u", null);
-        var s = AppUpdater.Classify(SampleEntry, "/sd/x.nro", "build-xyz", Release("4.09", "NX-Shell.nro"), asset);
-        Assert.Equal(AppState.Unknown, s.State);
+        var s = Installed("4.08", Release("4.09", "NX-Shell.nro"), NroAsset, dup: true);
+        Assert.True(s.Duplicate);
     }
 
     [Fact]
     public void Classify_date_versioned_app_is_unknown_even_with_numeric_tag()
     {
-        var entry = SampleEntry with { Id = "jksv", Name = "JKSV", DateVersioned = true };
-        var asset = new ReleaseAsset("JKSV.nro", 1, "u", null);
-        var s = AppUpdater.Classify(entry, "/sd/x.nro", "11", Release("12/02/2025", "JKSV.nro"), asset);
+        var jksv = SampleEntry with { Id = "jksv", Name = "JKSV", DateVersioned = true };
+        var s = AppUpdater.ClassifyInstalled(jksv, "JKSV", "/sd/JKSV.nro", "switch/JKSV.nro", "11",
+            Release("12/02/2025", "NX-Shell.nro"), NroAsset, dup: false);
         Assert.Equal(AppState.Unknown, s.State);
     }
 
     [Fact]
-    public void Classify_errors_when_no_asset_matches()
-    {
-        var s = AppUpdater.Classify(SampleEntry, "/sd/x.nro", "4.08", Release("4.09", "autre-chose.zip"), asset: null);
-        Assert.Equal(AppState.Error, s.State);
-    }
+    public void Classify_not_installed_when_absent_from_card() =>
+        Assert.Equal(AppState.NotInstalled,
+            AppUpdater.ClassifyNotInstalled(SampleEntry, Release("4.09", "NX-Shell.nro"), NroAsset).State);
 
     [Fact]
     public void Pick_asset_matches_catalog_pattern()
     {
-        var release = Release("4.09", "NX-Shell.zip", "NX-Shell.nro", "source.tar.gz");
-        var asset = AppUpdater.PickAsset(SampleEntry, release);
+        var asset = AppUpdater.PickAsset(SampleEntry, Release("4.09", "NX-Shell.zip", "NX-Shell.nro", "source.tar.gz"));
         Assert.NotNull(asset);
         Assert.Equal("NX-Shell.nro", asset.Name);
     }
 
     [Fact]
+    public void Discovery_finds_every_nro_and_reads_its_nacp()
+    {
+        var root = Directory.CreateTempSubdirectory("shwack-disc-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "switch", "NX-Shell"));
+            Directory.CreateDirectory(Path.Combine(root, "switch", "JKSV"));
+            File.WriteAllBytes(Path.Combine(root, "switch", "NX-Shell", "NX-Shell.nro"),
+                VersionReaderTests.FakeNro("NX-Shell", "4.09"));
+            File.WriteAllBytes(Path.Combine(root, "switch", "JKSV.nro"),
+                VersionReaderTests.FakeNro("JKSV", "09.13.2025"));
+
+            var found = AppUpdater.DiscoverNros(root);
+            Assert.Equal(2, found.Count);
+            Assert.Contains(found, d => d.Nacp?.Name == "NX-Shell" && d.RelativePath.Contains('/'));
+            Assert.All(found, d => Assert.DoesNotContain('\\', d.RelativePath)); // chemins normalisés en '/'
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public void Default_catalog_entries_are_well_formed()
     {
-        foreach (var e in AppCatalog.Default().Apps)
+        var apps = AppCatalog.Default().Apps;
+        Assert.True(apps.Count >= 15);
+        Assert.Equal(apps.Count, apps.Select(e => e.Id).Distinct().Count()); // ids uniques
+        foreach (var e in apps)
         {
             Assert.False(string.IsNullOrWhiteSpace(e.Id));
             Assert.EndsWith(".nro", e.InstallPath);

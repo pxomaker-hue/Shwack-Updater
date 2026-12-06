@@ -50,10 +50,10 @@ public sealed partial class GitHubReleaseClient(HttpClient http)
     /// Dernière release publiée (par date), sans exiger un format de version particulier.
     /// Pour les homebrews, dont les tags ne sont pas toujours en X.Y.Z.
     /// </summary>
-    public async Task<RawRelease?> GetLatestReleaseAsync(Repo repo, CancellationToken ct = default)
+    public async Task<RawRelease?> GetLatestReleaseAsync(Repo repo, bool includePrereleases = false, CancellationToken ct = default)
     {
         using var doc = await FetchAsync(repo, ct);
-        return ParseRawLatest(doc.RootElement);
+        return ParseRawLatest(doc.RootElement, includePrereleases);
     }
 
     private async Task<JsonDocument> FetchAsync(Repo repo, CancellationToken ct)
@@ -68,12 +68,13 @@ public sealed partial class GitHubReleaseClient(HttpClient http)
         return await JsonDocument.ParseAsync(stream, cancellationToken: ct);
     }
 
-    internal static RawRelease? ParseRawLatest(JsonElement releases)
+    internal static RawRelease? ParseRawLatest(JsonElement releases, bool includePrereleases = false)
     {
         RawRelease? best = null;
         foreach (var r in releases.EnumerateArray())
         {
-            if (r.GetProperty("draft").GetBoolean() || r.GetProperty("prerelease").GetBoolean()) continue;
+            if (r.GetProperty("draft").GetBoolean()) continue;
+            if (!includePrereleases && r.GetProperty("prerelease").GetBoolean()) continue;
             var published = r.GetProperty("published_at").GetDateTimeOffset();
             if (best is not null && published <= best.Published) continue;
 

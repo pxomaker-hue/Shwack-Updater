@@ -6,113 +6,179 @@ using Shwack.Core.Versions;
 
 namespace Shwack.Core.Apps;
 
-public enum AppState { UpToDate, UpdateAvailable, NotInstalled, Unknown, Error }
+public enum AppState { UpToDate, UpdateAvailable, NotInstalled, Unknown, NoSource, Error }
 
-/// <param name="Entry">Entrée du catalogue.</param>
-/// <param name="InstalledPath">Chemin du .nro trouvé sur la carte SD, ou null si absent.</param>
+/// <param name="Name">Nom affiché (NACP si trouvée sur la carte, sinon nom du catalogue).</param>
+/// <param name="Entry">Source de mise à jour si connue, sinon null.</param>
+/// <param name="InstalledPath">Chemin absolu du .nro sur la carte, ou null si non installée.</param>
+/// <param name="RelativePath">Chemin relatif à la racine SD (avec des '/'), ou null.</param>
 /// <param name="InstalledVersion">Version lue dans le NACP (brute), ou null.</param>
-/// <param name="LatestTag">Tag de la dernière release GitHub, ou null si injoignable.</param>
+/// <param name="LatestTag">Tag de la dernière release GitHub, ou null.</param>
 /// <param name="Release">La dernière release (pour installer), ou null.</param>
-/// <param name="Asset">L'asset retenu dans cette release, ou null si aucun ne correspond.</param>
+/// <param name="Asset">L'asset retenu, ou null.</param>
+/// <param name="Duplicate">Vrai si un .nro du même nom existe à plusieurs endroits sur la carte.</param>
 public sealed record AppStatus(
-    AppCatalogEntry Entry,
+    string Name,
+    AppCatalogEntry? Entry,
     string? InstalledPath,
+    string? RelativePath,
     string? InstalledVersion,
     string? LatestTag,
     RawRelease? Release,
     ReleaseAsset? Asset,
     AppState State,
-    string Detail);
+    string Detail,
+    bool Duplicate = false);
 
-/// <summary>Analyse et met à jour les homebrews .nro de la carte SD à partir du catalogue et de GitHub.</summary>
+/// <summary>Un .nro trouvé sur la carte SD.</summary>
+internal sealed record DiscoveredNro(string Path, string RelativePath, NroInfo? Nacp);
+
+/// <summary>
+/// Découvre les homebrews .nro réellement présents sur la carte SD, leur rattache une source de
+/// mise à jour (catalogue) quand elle existe, et installe/met à jour à leur emplacement réel.
+/// </summary>
 public sealed class AppUpdater(GitHubReleaseClient github, ReleaseCache cache, Settings settings)
 {
     public async Task<IReadOnlyList<AppStatus>> ScanAsync(string sdRoot, AppCatalog catalog,
         IProgress<string>? log = null, CancellationToken ct = default)
     {
-        var list = new List<AppStatus>();
-        foreach (var entry in catalog.Apps)
+        var discovered = DiscoverNros(sdRoot);
+        log?.Report($"{discovered.Count} homebrew(s) .nro trouvé(s) sur la carte.");
+
+        // Source par nom de fichier ; doublons par nom de fichier.
+        var byFile = new Dictionary<string, AppCatalogEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in catalog.Apps) byFile[e.NroFileName] = e;
+        var fileCounts = discovered.GroupBy(d => Path.GetFileName(d.Path), StringComparer.OrdinalIgnoreCase)
+                                   .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
+        var releaseByRepo = new Dictionary<string, RawRelease?>();
+        var matched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var results = new List<AppStatus>();
+
+        foreach (var d in discovered)
         {
             ct.ThrowIfCancellationRequested();
+            var fileName = Path.GetFileName(d.Path);
+            var dup = fileCounts[fileName] > 1;
+            var name = d.Nacp?.Name is { Length: > 0 } nm ? nm : Path.GetFileNameWithoutExtension(fileName);
+            var installed = d.Nacp?.DisplayVersion;
 
-            var installedPath = FindInstalled(sdRoot, entry);
-            var installed = installedPath is null ? null : NroVersionReader.ReadFile(installedPath)?.DisplayVersion;
+            if (!byFile.TryGetValue(fileName, out var entry))
+            {
+                results.Add(new AppStatus(name, null, d.Path, d.RelativePath, installed, null, null, null,
+                    AppState.NoSource, "Trouvée sur la carte. Source de mise à jour inconnue.", dup));
+                continue;
+            }
 
-            try
-            {
-                log?.Report($"{entry.Name} : recherche de la dernière version…");
-                var release = await github.GetLatestReleaseAsync(entry.ToRepo(), ct);
-                var asset = release is null ? null : PickAsset(entry, release);
-                list.Add(Classify(entry, installedPath, installed, release, asset));
-            }
-            catch (HttpRequestException ex)
-            {
-                list.Add(new AppStatus(entry, installedPath, installed, null, null, null,
-                    AppState.Error, "GitHub injoignable : " + ex.Message));
-            }
+            matched.Add(entry.Id);
+            var release = await LatestAsync(entry, releaseByRepo, log, ct);
+            var asset = release is null ? null : PickAsset(entry, release);
+            results.Add(ClassifyInstalled(entry, name, d.Path, d.RelativePath, installed, release, asset, dup));
         }
-        return list;
+
+        // Applis connues du catalogue mais absentes de la carte : proposées à l'installation.
+        foreach (var entry in catalog.Apps.Where(e => !matched.Contains(e.Id)))
+        {
+            ct.ThrowIfCancellationRequested();
+            var release = await LatestAsync(entry, releaseByRepo, log, ct);
+            var asset = release is null ? null : PickAsset(entry, release);
+            results.Add(ClassifyNotInstalled(entry, release, asset));
+        }
+
+        return results;
     }
 
-    internal static AppStatus Classify(AppCatalogEntry entry, string? installedPath, string? installed,
-        RawRelease? release, ReleaseAsset? asset)
+    private async Task<RawRelease?> LatestAsync(AppCatalogEntry entry,
+        Dictionary<string, RawRelease?> cacheByRepo, IProgress<string>? log, CancellationToken ct)
+    {
+        var key = entry.ToRepo().Key + (entry.AllowPrerelease ? ":pre" : "");
+        if (cacheByRepo.TryGetValue(key, out var cached)) return cached;
+
+        RawRelease? release = null;
+        try
+        {
+            log?.Report($"{entry.Name} : recherche de la dernière version…");
+            release = await github.GetLatestReleaseAsync(entry.ToRepo(), entry.AllowPrerelease, ct);
+        }
+        catch (HttpRequestException) { /* laissé à null : signalé comme erreur à la classification */ }
+
+        cacheByRepo[key] = release;
+        return release;
+    }
+
+    internal static AppStatus ClassifyInstalled(AppCatalogEntry entry, string name, string? path, string? rel,
+        string? installed, RawRelease? release, ReleaseAsset? asset, bool dup)
     {
         if (release is null)
-            return new(entry, installedPath, installed, null, null, null, AppState.Error,
-                "Aucune release publiée sur GitHub.");
+            return new(name, entry, path, rel, installed, null, null, null, AppState.Error,
+                "GitHub injoignable ou aucune release publiée.", dup);
         if (asset is null)
-            return new(entry, installedPath, installed, release.Tag, release, null, AppState.Error,
+            return new(name, entry, path, rel, installed, release.Tag, release, null, AppState.Error,
+                $"Release {release.Tag} trouvée, mais aucun fichier ne correspond au motif attendu.", dup);
+        if (installed is null)
+            return new(name, entry, path, rel, installed, release.Tag, release, asset, AppState.Unknown,
+                $"Version installée illisible. Dernière : {release.Tag}.", dup);
+        if (entry.DateVersioned)
+            return new(name, entry, path, rel, installed, release.Tag, release, asset, AppState.Unknown,
+                $"Installée : {installed}. Versionnée par date (dernière : {release.Tag}), réinstalle si besoin.", dup);
+
+        return AppVersions.Compare(installed, release.Tag) switch
+        {
+            null => new(name, entry, path, rel, installed, release.Tag, release, asset, AppState.Unknown,
+                $"Installée : {installed}, dernière : {release.Tag}. Comparaison impossible, à vérifier.", dup),
+            < 0 => new(name, entry, path, rel, installed, release.Tag, release, asset, AppState.UpdateAvailable,
+                $"Mise à jour : {installed} → {release.Tag}.", dup),
+            _ => new(name, entry, path, rel, installed, release.Tag, release, asset, AppState.UpToDate,
+                $"À jour ({installed}).", dup),
+        };
+    }
+
+    internal static AppStatus ClassifyNotInstalled(AppCatalogEntry entry, RawRelease? release, ReleaseAsset? asset)
+    {
+        if (release is null)
+            return new(entry.Name, entry, null, null, null, null, null, null, AppState.Error,
+                "GitHub injoignable ou aucune release publiée.");
+        if (asset is null)
+            return new(entry.Name, entry, null, null, null, release.Tag, release, null, AppState.Error,
                 $"Release {release.Tag} trouvée, mais aucun fichier ne correspond au motif attendu.");
 
-        if (installed is null)
-            return new(entry, installedPath, installed, release.Tag, release, asset, AppState.NotInstalled,
-                $"Non installée. Dernière version : {release.Tag}.");
-
-        // Dépôt versionné par date : on ne compare pas numériquement, on laisse l'utilisateur décider.
-        if (entry.DateVersioned)
-            return new(entry, installedPath, installed, release.Tag, release, asset, AppState.Unknown,
-                $"Installée : {installed}. Versionnée par date (dernière : {release.Tag}) : réinstalle si besoin.");
-
-        var cmp = AppVersions.Compare(installed, release.Tag);
-        return cmp switch
-        {
-            null => new(entry, installedPath, installed, release.Tag, release, asset, AppState.Unknown,
-                $"Installée : {installed}, dernière : {release.Tag}. Comparaison impossible, à vérifier à la main."),
-            < 0 => new(entry, installedPath, installed, release.Tag, release, asset, AppState.UpdateAvailable,
-                $"Mise à jour : {installed} → {release.Tag}."),
-            _ => new(entry, installedPath, installed, release.Tag, release, asset, AppState.UpToDate,
-                $"À jour ({installed})."),
-        };
+        return new(entry.Name, entry, null, null, null, release.Tag, release, asset, AppState.NotInstalled,
+            $"Non installée. Dernière version : {release.Tag}.");
     }
 
     public async Task<DeployResult> InstallAsync(string sdRoot, AppStatus status,
         IProgress<string>? log = null, CancellationToken ct = default)
     {
-        if (status.Release is null || status.Asset is null)
-            throw new InvalidOperationException($"{status.Entry.Name} : aucun fichier à installer.");
+        if (status.Entry is null || status.Release is null || status.Asset is null)
+            throw new InvalidOperationException($"{status.Name} : aucune source de mise à jour utilisable.");
 
         var repo = status.Entry.ToRepo();
         var downloaded = await cache.GetAsync(repo, status.Release.Tag, status.Asset, log, ct);
 
-        // L'asset est soit directement un .nro, soit un .zip dont on extrait le .nro.
-        string nroPath = status.Entry.ZipEntryPattern is { } pattern
+        var nroPath = status.Entry.ZipEntryPattern is { } pattern
             ? ExtractNro(downloaded, pattern)
             : downloaded;
 
-        log?.Report($"Installation de {status.Entry.Name} {status.Release.Tag} → {status.Entry.InstallPath}…");
-        var files = new List<DeployFile> { new(status.Entry.InstallPath, () => File.OpenRead(nroPath)) };
+        // Mise à jour en place (à l'emplacement réel sur la carte) ou, si absente, au chemin par défaut du catalogue.
+        var target = status.RelativePath ?? status.Entry.InstallPath;
+        log?.Report($"Installation de {status.Name} {status.Release.Tag} → {target}…");
+
+        var files = new List<DeployFile> { new(target, () => File.OpenRead(nroPath)) };
         return await Task.Run(() => Deployer.Deploy(sdRoot, files, settings.BackupDir, $"appli-{status.Entry.Id}"), ct);
     }
 
-    /// <summary>Cherche le .nro installé : d'abord au chemin attendu, sinon par nom de fichier dans switch/.</summary>
-    internal static string? FindInstalled(string sdRoot, AppCatalogEntry entry)
+    internal static List<DiscoveredNro> DiscoverNros(string sdRoot)
     {
-        var primary = Path.Combine(sdRoot, entry.InstallPath.Replace('/', Path.DirectorySeparatorChar));
-        if (File.Exists(primary)) return primary;
-
         var switchDir = Path.Combine(sdRoot, "switch");
-        if (!Directory.Exists(switchDir)) return null;
-        return Directory.EnumerateFiles(switchDir, entry.NroFileName, SearchOption.AllDirectories).FirstOrDefault();
+        var list = new List<DiscoveredNro>();
+        if (!Directory.Exists(switchDir)) return list;
+
+        foreach (var f in Directory.EnumerateFiles(switchDir, "*.nro", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(sdRoot, f).Replace('\\', '/');
+            list.Add(new DiscoveredNro(f, rel, NroVersionReader.ReadFile(f)));
+        }
+        return list.OrderBy(x => x.RelativePath, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     internal static ReleaseAsset? PickAsset(AppCatalogEntry entry, RawRelease release)
@@ -129,7 +195,6 @@ public sealed class AppUpdater(GitHubReleaseClient github, ReleaseCache cache, S
         var entry = zip.Entries.FirstOrDefault(e => e.Name.Length > 0 && (rx.IsMatch(e.FullName) || rx.IsMatch(e.Name)))
             ?? throw new InvalidDataException($"Aucune entrée correspondant à « {entryPattern} » dans l'archive.");
 
-        // On écrit vers notre propre chemin de cache : le chemin interne de l'archive n'est jamais utilisé tel quel.
         var dest = zipPath + ".extracted.nro";
         entry.ExtractToFile(dest, overwrite: true);
         return dest;
