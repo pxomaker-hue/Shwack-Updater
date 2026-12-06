@@ -44,7 +44,7 @@ public sealed class AppCatalog
     public int Version { get; set; } = CurrentVersion;
     public List<AppCatalogEntry> Apps { get; set; } = [];
 
-    private const int CurrentVersion = 2;
+    private const int CurrentVersion = 3;
 
     /// <summary>Chemin du fichier catalogue éditable (%AppData%\ShwackUpdater\apps.json).</summary>
     public static string FilePath => Path.Combine(Settings.AppDataDir, "apps.json");
@@ -114,6 +114,9 @@ public sealed class AppCatalog
             new("aio-switch-updater", "All-in-One Switch Updater", "HamletDuFromage", "aio-switch-updater",
                 @"^aio-switch-updater\.zip$", "switch/aio-switch-updater/aio-switch-updater.nro",
                 ZipEntryPattern: @"(^|/)aio-switch-updater\.nro$"),
+            new("sigpatches-updater", "Sigpatches Updater", "HamletDuFromage", "sigpatches-updater",
+                @"^sigpatches-updater\.zip$", "switch/sigpatches-updater/sigpatches-updater.nro",
+                ZipEntryPattern: @"(^|/)sigpatches-updater\.nro$"),
             new("simplemodmanager", "SimpleModManager", "nadrino", "SimpleModManager",
                 @"^SimpleModManager\.nro$", "switch/SimpleModManager/SimpleModManager.nro"),
             new("simplemoddownloader", "SimpleModDownloader", "PoloNX", "SimpleModDownloader",

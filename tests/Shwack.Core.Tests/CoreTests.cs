@@ -259,6 +259,86 @@ public class AppTests
             Assert.Equal(e.Owner, e.ToRepo().Owner);
         }
     }
+
+    private static (string Root, string Sd, string Backups) UninstallFixture()
+    {
+        var root = Directory.CreateTempSubdirectory("shwack-uninstall-").FullName;
+        var sd = Path.Combine(root, "sd");
+        Directory.CreateDirectory(Path.Combine(sd, "switch"));
+        return (root, sd, Path.Combine(root, "backups"));
+    }
+
+    private static void Put(string sd, string rel, string content = "nro")
+    {
+        var p = Path.Combine(sd, rel);
+        Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+        File.WriteAllText(p, content);
+    }
+
+    [Fact]
+    public void Uninstall_backs_up_then_deletes_and_removes_the_emptied_folder()
+    {
+        var (root, sd, backups) = UninstallFixture();
+        try
+        {
+            Put(sd, "switch/NX-Shell/NX-Shell.nro", "contenu original");
+
+            var r = AppUpdater.Uninstall(sd, "NX-Shell", "switch/NX-Shell/NX-Shell.nro", backups);
+
+            Assert.False(File.Exists(Path.Combine(sd, "switch/NX-Shell/NX-Shell.nro")));
+            Assert.False(Directory.Exists(Path.Combine(sd, "switch/NX-Shell")));
+            Assert.Equal("switch/NX-Shell", r.RemovedFolder);
+            Assert.True(Directory.Exists(Path.Combine(sd, "switch"))); // switch/ lui-même jamais supprimé
+
+            // La sauvegarde contient le fichier, avec son contenu : la suppression est récupérable.
+            using var zip = ZipFile.OpenRead(r.BackupPath);
+            using var reader = new StreamReader(zip.GetEntry("switch/NX-Shell/NX-Shell.nro")!.Open());
+            Assert.Equal("contenu original", reader.ReadToEnd());
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public void Uninstall_keeps_app_data_and_the_switch_folder()
+    {
+        var (root, sd, backups) = UninstallFixture();
+        try
+        {
+            Put(sd, "switch/JKSV/JKSV.nro");
+            Put(sd, "switch/JKSV/config.json", "{}"); // données de l'appli : ne pas toucher
+            Put(sd, "switch/hbmenu-like.nro");        // .nro posé directement dans switch/
+
+            var a = AppUpdater.Uninstall(sd, "JKSV", "switch/JKSV/JKSV.nro", backups);
+            var b = AppUpdater.Uninstall(sd, "Loose", "switch/hbmenu-like.nro", backups);
+
+            Assert.True(File.Exists(Path.Combine(sd, "switch/JKSV/config.json")));
+            Assert.Null(a.RemovedFolder); // dossier non vide : conservé
+            Assert.Null(b.RemovedFolder); // switch/ vide mais jamais retiré
+            Assert.True(Directory.Exists(Path.Combine(sd, "switch")));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("atmosphere/package3")]          // hors de switch/
+    [InlineData("switch/../bootloader/x.nro")]   // tente de sortir de switch/
+    [InlineData("switch/NX-Shell/config.json")]  // pas un .nro
+    public void Uninstall_refuses_anything_but_a_nro_under_switch(string rel)
+    {
+        var (root, sd, backups) = UninstallFixture();
+        try
+        {
+            Put(sd, "atmosphere/package3");
+            Put(sd, "bootloader/x.nro");
+            Put(sd, "switch/NX-Shell/config.json");
+
+            Assert.ThrowsAny<Exception>(() => AppUpdater.Uninstall(sd, "x", rel, backups));
+            Assert.True(File.Exists(Path.Combine(sd, "atmosphere/package3")));
+            Assert.True(File.Exists(Path.Combine(sd, "bootloader/x.nro")));
+            Assert.True(File.Exists(Path.Combine(sd, "switch/NX-Shell/config.json")));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
 }
 
 public sealed class DeployerTests : IDisposable

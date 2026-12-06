@@ -76,6 +76,10 @@ public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache
         IProgress<string>? log = null, CancellationToken ct = default) =>
         _apps.InstallAsync(sdRoot, status, log, ct);
 
+    public Task<AppUninstallResult> UninstallAppAsync(string sdRoot, AppStatus status,
+        IProgress<string>? log = null, CancellationToken ct = default) =>
+        _apps.UninstallAsync(sdRoot, status, log, ct);
+
     // ---- Firmware (préparation pour Daybreak) ----
 
     /// <summary>

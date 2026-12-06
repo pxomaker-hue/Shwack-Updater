@@ -63,6 +63,10 @@ public sealed record AppRowView(AppStatus Status)
     public bool CanInstall => Status is { Entry: not null, Asset: not null } &&
         Status.State is AppState.UpdateAvailable or AppState.NotInstalled or AppState.Unknown;
     public Visibility ActionVisibility => CanInstall ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>Toute appli présente sur la carte peut être désinstallée, qu'elle ait une source connue ou non.</summary>
+    public bool CanUninstall => Status.RelativePath is not null;
+    public Visibility UninstallVisibility => CanUninstall ? Visibility.Visible : Visibility.Collapsed;
     public string ActionLabel => Status.State switch
     {
         AppState.NotInstalled => "Installer",
@@ -358,6 +362,28 @@ public partial class MainWindow : Window
                      $"Le fichier remplacé sera d'abord sauvegardé dans :\n{_settings.BackupDir}")) return;
 
         await RunBusy(async () => Report(await _service.UpdateAppAsync(sd, s, _log)));
+        await ScanAppsAsync();
+    }
+
+    private async void OnUninstallApp(object sender, RoutedEventArgs e)
+    {
+        if (SelectedSd is not { } sd) { Log("Choisis d'abord une carte SD."); return; }
+        if ((sender as FrameworkElement)?.DataContext is not AppRowView row || row.Status.RelativePath is not { } rel) return;
+        var s = row.Status;
+
+        var dupNote = s.Duplicate ? "\n\nCette appli existe en plusieurs exemplaires : seul celui-ci sera supprimé." : "";
+        if (!Confirm($"Désinstaller {s.Name} ?\n\n" +
+                     $"Fichier supprimé : {rel}\n" +
+                     $"Il sera d'abord sauvegardé (récupérable) dans :\n{_settings.BackupDir}\n\n" +
+                     "Les dossiers de données ou de configuration de l'appli ne sont pas touchés." + dupNote)) return;
+
+        await RunBusy(async () =>
+        {
+            var r = await _service.UninstallAppAsync(sd, s, _log);
+            Log($"Sauvegarde : {r.BackupPath}");
+            if (r.RemovedFolder is { } folder) Log($"Dossier vide retiré : {folder}");
+            Log($"✔ {r.Name} désinstallée ({r.RemovedPath}).");
+        });
         await ScanAppsAsync();
     }
 

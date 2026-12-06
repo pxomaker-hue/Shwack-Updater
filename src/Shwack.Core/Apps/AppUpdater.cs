@@ -33,6 +33,12 @@ public sealed record AppStatus(
 /// <summary>Un .nro trouvé sur la carte SD.</summary>
 internal sealed record DiscoveredNro(string Path, string RelativePath, NroInfo? Nacp);
 
+/// <param name="Name">Nom de l'appli désinstallée.</param>
+/// <param name="RemovedPath">Chemin relatif du .nro supprimé (avec des '/').</param>
+/// <param name="BackupPath">Archive contenant le .nro, pour le récupérer au besoin.</param>
+/// <param name="RemovedFolder">Dossier de l'appli supprimé parce qu'il était devenu vide, ou null.</param>
+public sealed record AppUninstallResult(string Name, string RemovedPath, string BackupPath, string? RemovedFolder);
+
 /// <summary>
 /// Découvre les homebrews .nro réellement présents sur la carte SD, leur rattache une source de
 /// mise à jour (catalogue) quand elle existe, et installe/met à jour à leur emplacement réel.
@@ -165,6 +171,59 @@ public sealed class AppUpdater(GitHubReleaseClient github, ReleaseCache cache, S
 
         var files = new List<DeployFile> { new(target, () => File.OpenRead(nroPath)) };
         return await Task.Run(() => Deployer.Deploy(sdRoot, files, settings.BackupDir, $"appli-{status.Entry.Id}"), ct);
+    }
+
+    /// <summary>
+    /// Désinstalle une appli trouvée sur la carte : sauvegarde le .nro dans une archive datée, puis le supprime.
+    /// Seul le .nro est retiré ; les dossiers de données ou de configuration de l'appli ne sont pas touchés.
+    /// </summary>
+    public Task<AppUninstallResult> UninstallAsync(string sdRoot, AppStatus status,
+        IProgress<string>? log = null, CancellationToken ct = default)
+    {
+        if (status.RelativePath is null)
+            throw new InvalidOperationException($"{status.Name} : aucune appli installée à supprimer.");
+
+        log?.Report($"Sauvegarde puis suppression de {status.RelativePath}…");
+        return Task.Run(() => Uninstall(sdRoot, status.Name, status.RelativePath, settings.BackupDir), ct);
+    }
+
+    internal static AppUninstallResult Uninstall(string sdRoot, string name, string relativePath, string backupDir)
+    {
+        var rel = Deployer.Normalize(relativePath);
+
+        // Garde-fous : seulement un .nro, et dont le chemin RÉSOLU est sous switch/
+        // (un test sur le texte laisserait passer "switch/../bootloader/x.nro").
+        var full = Deployer.ResolveInside(sdRoot, rel);
+        var switchDir = Path.GetFullPath(Path.Combine(sdRoot, "switch")).TrimEnd(Path.DirectorySeparatorChar);
+        if (!full.StartsWith(switchDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+            !full.EndsWith(".nro", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Refusé : seuls les fichiers .nro sous switch/ peuvent être désinstallés ({rel}).");
+        if (!File.Exists(full))
+            throw new FileNotFoundException($"Introuvable sur la carte : {rel}");
+        rel = Deployer.Normalize(Path.GetRelativePath(sdRoot, full));
+
+        // 1. Sauvegarde (relue par Backup.Create) ; 2. suppression seulement si elle a réussi.
+        var backup = Backup.Create(sdRoot, [rel], backupDir, "desinstall-" + SafeLabel(name));
+        File.Delete(full);
+
+        // 3. Dossier propre à l'appli devenu vide : on le retire. Jamais switch/ lui-même.
+        string? removedFolder = null;
+        var parent = Path.GetDirectoryName(full)!;
+        if (!string.Equals(Path.GetFullPath(parent).TrimEnd(Path.DirectorySeparatorChar), switchDir,
+                StringComparison.OrdinalIgnoreCase)
+            && !Directory.EnumerateFileSystemEntries(parent).Any())
+        {
+            Directory.Delete(parent);
+            removedFolder = Deployer.Normalize(Path.GetRelativePath(sdRoot, parent));
+        }
+
+        return new AppUninstallResult(name, rel, backup, removedFolder);
+    }
+
+    private static string SafeLabel(string name)
+    {
+        var s = new string(name.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        return s.Length == 0 ? "appli" : s;
     }
 
     internal static List<DiscoveredNro> DiscoverNros(string sdRoot)

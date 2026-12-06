@@ -232,7 +232,7 @@
                                             </Style>
                                         </DataGridTextColumn.ElementStyle>
                                     </DataGridTextColumn>
-                                    <DataGridTextColumn Header="Emplacement" Binding="{Binding Location}" Width="215">
+                                    <DataGridTextColumn Header="Emplacement" Binding="{Binding Location}" Width="170">
                                         <DataGridTextColumn.ElementStyle>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="VerticalAlignment" Value="Center" />
@@ -250,12 +250,19 @@
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                    <DataGridTemplateColumn Header="" Width="150">
+                                    <DataGridTemplateColumn Header="" Width="230">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
-                                                <Button Content="{Binding ActionLabel}" Click="OnUpdateApp"
-                                                        IsEnabled="{Binding CanInstall}" Visibility="{Binding ActionVisibility}"
-                                                        Margin="2,4" HorizontalAlignment="Stretch" />
+                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                                    <Button Content="{Binding ActionLabel}" Click="OnUpdateApp"
+                                                            IsEnabled="{Binding CanInstall}" Visibility="{Binding ActionVisibility}"
+                                                            Margin="2,4" />
+                                                    <Button Content="Désinstaller" Click="OnUninstallApp"
+                                                            Visibility="{Binding UninstallVisibility}"
+                                                            Foreground="{StaticResource NeonRed}"
+                                                            ToolTip="Sauvegarde le .nro puis le supprime de la carte"
+                                                            Margin="2,4" />
+                                                </StackPanel>
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
