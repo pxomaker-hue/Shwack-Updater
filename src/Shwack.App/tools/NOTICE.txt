@@ -1,0 +1,25 @@
+Composants tiers intégrés à Shwack Updater
+===========================================
+
+Shwack Updater n'implémente PAS l'injection RCM lui-même. Il se contente de lancer
+un moteur d'injection tiers, éprouvé, avec le bon payload. Ces fichiers sont inclus
+pour que l'application soit autonome (aucune installation séparée de TegraRcmGUI
+requise). Ils appartiennent à leurs auteurs respectifs et gardent leur propre licence.
+
+injector/
+  TegraRcmSmash.exe   Moteur d'injection RCM en ligne de commande, par rajkosto.
+                      Source : https://github.com/rajkosto/TegraRcmSmash
+  libusbK.dll         Bibliothèque USB en espace utilisateur (projet libusbK).
+  mfc140u.dll         \
+  msvcp140.dll         >  Runtime Microsoft Visual C++ (redistribuable MS).
+  vcruntime140.dll    /
+
+driver/
+  Installateur du pilote APX (libusbK) pour la puce Tegra en RCM.
+  Installation ponctuelle, nécessite les droits administrateur. Fourni tel quel
+  par la distribution TegraRcmGUI.
+
+Remarque : ces binaires proviennent de l'installation TegraRcmGUI présente sur
+cette machine. Avant toute REDISTRIBUTION publique de Shwack Updater, vérifier et
+respecter la licence de chaque composant (et les conditions du redistribuable MS).
+Pour un usage personnel sur ta propre console, rien à faire de plus.
