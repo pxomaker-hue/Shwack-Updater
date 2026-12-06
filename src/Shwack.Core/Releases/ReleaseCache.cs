@@ -10,10 +10,14 @@ public sealed class ReleaseCache(HttpClient http, string root)
 {
     public string Root { get; } = root;
 
-    public async Task<string> GetAsync(Repo repo, ReleaseInfo release, ReleaseAsset asset,
+    public Task<string> GetAsync(Repo repo, ReleaseInfo release, ReleaseAsset asset,
+        IProgress<string>? log = null, CancellationToken ct = default) =>
+        GetAsync(repo, release.Tag, asset, log, ct);
+
+    public async Task<string> GetAsync(Repo repo, string tag, ReleaseAsset asset,
         IProgress<string>? log = null, CancellationToken ct = default)
     {
-        var dir = Path.Combine(Root, repo.Key, Sanitize(release.Tag));
+        var dir = Path.Combine(Root, repo.Key, Sanitize(tag));
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir, Sanitize(asset.Name));
 

@@ -1,10 +1,13 @@
 ﻿using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Shwack.Core;
+using Shwack.Core.Apps;
 using Shwack.Core.Deploy;
 using Shwack.Core.Rcm;
 using Shwack.Core.Sd;
@@ -28,6 +31,43 @@ public sealed record RowView(StatusRow Row)
     };
 }
 
+/// <summary>Une ligne du tableau des applis homebrew.</summary>
+public sealed record AppRowView(AppStatus Status)
+{
+    public string Name => Status.Entry.Name;
+    public string Installed => Status.InstalledVersion ?? "—";
+    public string Latest => Status.LatestTag ?? "—";
+    public string Detail => Status.Detail;
+
+    public string Icon => Status.State switch
+    {
+        AppState.UpToDate => "✔",
+        AppState.UpdateAvailable => "⬆",
+        AppState.NotInstalled => "＋",
+        AppState.Unknown => "？",
+        _ => "✖",
+    };
+
+    public Brush Brush => Status.State switch
+    {
+        AppState.UpToDate => Brushes.SeaGreen,
+        AppState.UpdateAvailable => Brushes.DarkOrange,
+        AppState.NotInstalled => Brushes.SteelBlue,
+        AppState.Unknown => Brushes.Goldenrod,
+        _ => Brushes.Firebrick,
+    };
+
+    public bool CanInstall => Status is { Asset: not null } &&
+        Status.State is AppState.UpdateAvailable or AppState.NotInstalled or AppState.Unknown;
+    public Visibility ActionVisibility => CanInstall ? Visibility.Visible : Visibility.Collapsed;
+    public string ActionLabel => Status.State switch
+    {
+        AppState.NotInstalled => "Installer",
+        AppState.Unknown => "Réinstaller",
+        _ => "Mettre à jour",
+    };
+}
+
 public partial class MainWindow : Window
 {
     private readonly Settings _settings = Settings.Load();
@@ -35,6 +75,7 @@ public partial class MainWindow : Window
     private readonly IProgress<string> _log;
     private readonly DispatcherTimer _rcmTimer;
     private Analysis? _analysis;
+    private IReadOnlyList<AppStatus> _appStatuses = [];
     private RcmState _rcmState = RcmState.Absent;
     private bool _busy;
 
@@ -53,6 +94,19 @@ public partial class MainWindow : Window
         _rcmTimer.Tick += (_, _) => PollRcm();
         _rcmTimer.Start();
         PollRcm();
+    }
+
+    // Barre de titre sombre (DWM) pour rester cohérent avec le thème.
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        var hwnd = new WindowInteropHelper(this).Handle;
+        int on = 1;
+        // DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Windows 10 2004+). Ignoré ailleurs.
+        DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int));
     }
 
     private void PollRcm()
@@ -255,6 +309,73 @@ public partial class MainWindow : Window
     private void OnOpenBackups(object sender, RoutedEventArgs e) => OpenFolder(_settings.BackupDir);
     private void OnOpenPayloads(object sender, RoutedEventArgs e) => OpenFolder(_settings.PayloadDir);
 
+    // ---- Applis (homebrews) ----
+
+    private async void OnScanApps(object sender, RoutedEventArgs e) => await ScanAppsAsync();
+
+    private async Task ScanAppsAsync()
+    {
+        if (SelectedSd is not { } sd) { Log("Choisis d'abord une carte SD."); return; }
+        _settings.LastSdRoot = sd;
+        _settings.Save();
+
+        // Rechargé à chaque analyse : prend en compte les modifications faites dans apps.json.
+        var catalog = AppCatalog.Load();
+
+        await RunBusy(async () =>
+        {
+            _appStatuses = await _service.ScanAppsAsync(sd, catalog, _log);
+            AppsGrid.ItemsSource = _appStatuses.Select(s => new AppRowView(s)).ToList();
+
+            var updates = _appStatuses.Count(s => s.State == AppState.UpdateAvailable);
+            var missing = _appStatuses.Count(s => s.State == AppState.NotInstalled);
+            AppsSummary.Text = $"{updates} mise(s) à jour · {missing} non installée(s) · {_appStatuses.Count} suivie(s).";
+            Log("Analyse des applis terminée.");
+        });
+    }
+
+    private async void OnUpdateApp(object sender, RoutedEventArgs e)
+    {
+        if (SelectedSd is not { } sd) { Log("Choisis d'abord une carte SD."); return; }
+        if ((sender as FrameworkElement)?.DataContext is not AppRowView row) return;
+        var s = row.Status;
+
+        var verb = s.State == AppState.NotInstalled ? "Installer" : "Mettre à jour";
+        if (!Confirm($"{verb} {s.Entry.Name} ({s.LatestTag}) sur {sd} ?\n\n" +
+                     $"Destination : {s.Entry.InstallPath}\n" +
+                     $"Le fichier remplacé sera d'abord sauvegardé dans :\n{_settings.BackupDir}")) return;
+
+        await RunBusy(async () => Report(await _service.UpdateAppAsync(sd, s, _log)));
+        await ScanAppsAsync();
+    }
+
+    private async void OnUpdateAllApps(object sender, RoutedEventArgs e)
+    {
+        if (SelectedSd is not { } sd) { Log("Choisis d'abord une carte SD."); return; }
+        var todo = _appStatuses.Where(s => s.State == AppState.UpdateAvailable && s.Asset is not null).ToList();
+        if (todo.Count == 0) { Log("Aucune mise à jour d'appli en attente."); return; }
+
+        if (!Confirm($"Mettre à jour {todo.Count} appli(s) sur {sd} ?\n\n" +
+                     $"Chaque fichier remplacé sera sauvegardé dans :\n{_settings.BackupDir}")) return;
+
+        await RunBusy(async () =>
+        {
+            foreach (var s in todo)
+            {
+                Log($"— {s.Entry.Name} —");
+                Report(await _service.UpdateAppAsync(sd, s, _log));
+            }
+        });
+        await ScanAppsAsync();
+    }
+
+    private void OnOpenCatalog(object sender, RoutedEventArgs e)
+    {
+        if (!File.Exists(AppCatalog.FilePath)) AppCatalog.Load(); // sème le fichier au besoin
+        Process.Start(new ProcessStartInfo(AppCatalog.FilePath) { UseShellExecute = true });
+        Log($"Catalogue : {AppCatalog.FilePath}. Relance « Analyser les applis » après modification.");
+    }
+
     // ---- Utilitaires ----
 
     private void Report(DeployResult r)
@@ -291,6 +412,10 @@ public partial class MainWindow : Window
         // Injectable dès qu'une console est en RCM et qu'on a de quoi envoyer : une carte SD montée, ou un payload prêt.
         var haveSomething = (SelectedSd is { } s && SdCard.LooksLikeSwitchSd(s)) || _service.FindPreparedPayload() is not null;
         InjectButton.IsEnabled = !b && _rcmState == RcmState.Ready && haveSomething;
+
+        ScanAppsButton.IsEnabled = !b;
+        AppsGrid.IsEnabled = !b;
+        UpdateAllAppsButton.IsEnabled = !b && _appStatuses.Any(x => x.State == AppState.UpdateAvailable && x.Asset is not null);
     }
 
     private bool HasIntegrityProblem() =>

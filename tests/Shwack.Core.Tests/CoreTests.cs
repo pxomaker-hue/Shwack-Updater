@@ -1,6 +1,8 @@
 ﻿using System.IO.Compression;
 using System.Text;
+using Shwack.Core.Apps;
 using Shwack.Core.Deploy;
+using Shwack.Core.Releases;
 using Shwack.Core.Versions;
 
 namespace Shwack.Core.Tests;
@@ -64,6 +66,175 @@ public class VersionReaderTests
     {
         var s = new Settings { EmuMmcFirmware = input };
         Assert.Equal(expected is null ? null : Version.Parse(expected), s.ParsedFirmware);
+    }
+
+    /// <summary>Fabrique un .nro minimal mais valide : en-tête NRO0 + section ASET + NACP.</summary>
+    internal static byte[] FakeNro(string name, string version, string publisher = "Homebrew")
+    {
+        const int nroSize = 0x100;     // taille du « code » : l'ASET commence juste après
+        const int asetHeader = 0x38;
+        const int nacpNeeded = 0x3070; // il faut couvrir jusqu'à la version à 0x3060 (+0x10)
+        const int nacpRel = asetHeader; // NACP placé immédiatement après l'en-tête ASET
+
+        var data = new byte[nroSize + asetHeader + nacpNeeded];
+
+        "NRO0"u8.CopyTo(data.AsSpan(0x10));
+        BitConverter.GetBytes((uint)nroSize).CopyTo(data, 0x18);
+
+        var aset = data.AsSpan(nroSize);
+        "ASET"u8.CopyTo(aset);
+        BitConverter.GetBytes((ulong)nacpRel).CopyTo(aset[0x18..]);
+        BitConverter.GetBytes((ulong)nacpNeeded).CopyTo(aset[0x20..]);
+
+        var nacp = nroSize + nacpRel;
+        Encoding.UTF8.GetBytes(name).CopyTo(data, nacp + 0x000);
+        Encoding.UTF8.GetBytes(publisher).CopyTo(data, nacp + 0x200);
+        Encoding.UTF8.GetBytes(version).CopyTo(data, nacp + 0x3060);
+        return data;
+    }
+
+    [Theory]
+    [InlineData("Tinfoil", "16.10", "Blawar")]
+    [InlineData("DBI", "658", "rameen")]
+    [InlineData("hb-appstore", "2.4.0", "fortheusers")]
+    public void Nro_metadata_is_read_from_nacp(string name, string version, string publisher)
+    {
+        var info = NroVersionReader.Read(FakeNro(name, version, publisher));
+        Assert.NotNull(info);
+        Assert.Equal(name, info.Name);
+        Assert.Equal(version, info.DisplayVersion);
+        Assert.Equal(publisher, info.Publisher);
+    }
+
+    [Fact]
+    public void Nro_reader_rejects_non_nro()
+    {
+        Assert.Null(NroVersionReader.Read(new byte[10]));
+        Assert.Null(NroVersionReader.Read(new byte[0x4000])); // pas de magic NRO0
+    }
+
+    [Fact]
+    public void Nro_reader_rejects_nro_without_aset_section()
+    {
+        // En-tête NRO0 valide mais la taille pointe au-delà du fichier : pas d'ASET lisible.
+        var data = new byte[0x80];
+        "NRO0"u8.CopyTo(data.AsSpan(0x10));
+        BitConverter.GetBytes(0x1000u).CopyTo(data, 0x18);
+        Assert.Null(NroVersionReader.Read(data));
+    }
+
+    [Fact]
+    public void Nro_reader_reads_from_file()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"shwack-{Guid.NewGuid():N}.nro");
+        try
+        {
+            File.WriteAllBytes(path, FakeNro("NX-Shell", "4.09", "joel16"));
+            var info = NroVersionReader.ReadFile(path);
+            Assert.NotNull(info);
+            Assert.Equal("NX-Shell", info.Name);
+            Assert.Equal("4.09", info.DisplayVersion);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+}
+
+public class AppTests
+{
+    [Theory]
+    [InlineData("2.4.0", "2.4.0", 0)]
+    [InlineData("2.4.0", "v2.4.1", -1)]   // préfixe "v" ignoré
+    [InlineData("4.09", "4.9", 0)]        // zéro non significatif
+    [InlineData("v1.4", "1.3.0", 1)]
+    [InlineData("16.10", "16.9", 1)]      // comparaison numérique, pas lexicographique
+    [InlineData("3.9", "3.9.0", 0)]       // composant manquant = 0
+    public void App_versions_compare_numerically(string installed, string latest, int expected) =>
+        Assert.Equal(expected, AppVersions.Compare(installed, latest));
+
+    [Theory]
+    [InlineData(null, "1.0.0")]
+    [InlineData("1.0.0", "inconnu")]
+    [InlineData("nightly", "1.0.0")]
+    public void App_versions_return_null_when_incomparable(string? installed, string? latest) =>
+        Assert.Null(AppVersions.Compare(installed, latest));
+
+    private static readonly AppCatalogEntry SampleEntry =
+        new("nx-shell", "NX-Shell", "joel16", "NX-Shell", @"^NX-Shell\.nro$", "switch/NX-Shell/NX-Shell.nro");
+
+    private static RawRelease Release(string tag, params string[] assetNames) =>
+        new(tag, DateTimeOffset.UtcNow, "https://example/release", "",
+            assetNames.Select(n => new ReleaseAsset(n, 1, "https://example/" + n, null)).ToList());
+
+    [Fact]
+    public void Classify_flags_update_when_installed_is_older()
+    {
+        var s = AppUpdater.Classify(SampleEntry, "/sd/switch/NX-Shell/NX-Shell.nro", "4.08",
+            Release("4.09", "NX-Shell.nro"), new ReleaseAsset("NX-Shell.nro", 1, "u", null));
+        Assert.Equal(AppState.UpdateAvailable, s.State);
+    }
+
+    [Fact]
+    public void Classify_reports_up_to_date_when_versions_match()
+    {
+        var asset = new ReleaseAsset("NX-Shell.nro", 1, "u", null);
+        var s = AppUpdater.Classify(SampleEntry, "/sd/x.nro", "4.09", Release("4.09", "NX-Shell.nro"), asset);
+        Assert.Equal(AppState.UpToDate, s.State);
+    }
+
+    [Fact]
+    public void Classify_reports_not_installed_when_missing_locally()
+    {
+        var asset = new ReleaseAsset("NX-Shell.nro", 1, "u", null);
+        var s = AppUpdater.Classify(SampleEntry, null, null, Release("4.09", "NX-Shell.nro"), asset);
+        Assert.Equal(AppState.NotInstalled, s.State);
+    }
+
+    [Fact]
+    public void Classify_is_unknown_when_installed_version_is_unparseable()
+    {
+        var asset = new ReleaseAsset("NX-Shell.nro", 1, "u", null);
+        var s = AppUpdater.Classify(SampleEntry, "/sd/x.nro", "build-xyz", Release("4.09", "NX-Shell.nro"), asset);
+        Assert.Equal(AppState.Unknown, s.State);
+    }
+
+    [Fact]
+    public void Classify_date_versioned_app_is_unknown_even_with_numeric_tag()
+    {
+        var entry = SampleEntry with { Id = "jksv", Name = "JKSV", DateVersioned = true };
+        var asset = new ReleaseAsset("JKSV.nro", 1, "u", null);
+        var s = AppUpdater.Classify(entry, "/sd/x.nro", "11", Release("12/02/2025", "JKSV.nro"), asset);
+        Assert.Equal(AppState.Unknown, s.State);
+    }
+
+    [Fact]
+    public void Classify_errors_when_no_asset_matches()
+    {
+        var s = AppUpdater.Classify(SampleEntry, "/sd/x.nro", "4.08", Release("4.09", "autre-chose.zip"), asset: null);
+        Assert.Equal(AppState.Error, s.State);
+    }
+
+    [Fact]
+    public void Pick_asset_matches_catalog_pattern()
+    {
+        var release = Release("4.09", "NX-Shell.zip", "NX-Shell.nro", "source.tar.gz");
+        var asset = AppUpdater.PickAsset(SampleEntry, release);
+        Assert.NotNull(asset);
+        Assert.Equal("NX-Shell.nro", asset.Name);
+    }
+
+    [Fact]
+    public void Default_catalog_entries_are_well_formed()
+    {
+        foreach (var e in AppCatalog.Default().Apps)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(e.Id));
+            Assert.EndsWith(".nro", e.InstallPath);
+            Assert.Equal(e.NroFileName, Path.GetFileName(e.InstallPath));
+            Assert.Equal(e.Owner, e.ToRepo().Owner);
+        }
     }
 }
 

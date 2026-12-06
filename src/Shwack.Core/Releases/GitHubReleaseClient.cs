@@ -13,6 +13,14 @@ public sealed record ReleaseInfo(
     string Body,
     IReadOnlyList<ReleaseAsset> Assets);
 
+/// <summary>Release sans contrainte de format de version (pour les homebrews aux tags libres).</summary>
+public sealed record RawRelease(
+    string Tag,
+    DateTimeOffset Published,
+    string HtmlUrl,
+    string Body,
+    IReadOnlyList<ReleaseAsset> Assets);
+
 public sealed record Repo(string Owner, string Name)
 {
     public static readonly Repo Hekate = new("CTCaer", "hekate");
@@ -28,14 +36,7 @@ public sealed partial class GitHubReleaseClient(HttpClient http)
 
     public async Task<IReadOnlyList<ReleaseInfo>> GetReleasesAsync(Repo repo, CancellationToken ct = default)
     {
-        var url = $"https://api.github.com/repos/{repo.Owner}/{repo.Name}/releases?per_page=30";
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
-        using var response = await http.SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
-
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        using var doc = await FetchAsync(repo, ct);
         return Parse(doc.RootElement);
     }
 
@@ -44,6 +45,63 @@ public sealed partial class GitHubReleaseClient(HttpClient http)
 
     public async Task<ReleaseInfo?> GetVersionAsync(Repo repo, Version version, CancellationToken ct = default) =>
         (await GetReleasesAsync(repo, ct)).FirstOrDefault(r => r.Version == version);
+
+    /// <summary>
+    /// Dernière release publiée (par date), sans exiger un format de version particulier.
+    /// Pour les homebrews, dont les tags ne sont pas toujours en X.Y.Z.
+    /// </summary>
+    public async Task<RawRelease?> GetLatestReleaseAsync(Repo repo, CancellationToken ct = default)
+    {
+        using var doc = await FetchAsync(repo, ct);
+        return ParseRawLatest(doc.RootElement);
+    }
+
+    private async Task<JsonDocument> FetchAsync(Repo repo, CancellationToken ct)
+    {
+        var url = $"https://api.github.com/repos/{repo.Owner}/{repo.Name}/releases?per_page=30";
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using var response = await http.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        return await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+    }
+
+    internal static RawRelease? ParseRawLatest(JsonElement releases)
+    {
+        RawRelease? best = null;
+        foreach (var r in releases.EnumerateArray())
+        {
+            if (r.GetProperty("draft").GetBoolean() || r.GetProperty("prerelease").GetBoolean()) continue;
+            var published = r.GetProperty("published_at").GetDateTimeOffset();
+            if (best is not null && published <= best.Published) continue;
+
+            best = new RawRelease(
+                r.GetProperty("tag_name").GetString() ?? "",
+                published,
+                r.GetProperty("html_url").GetString() ?? "",
+                r.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "",
+                ParseAssets(r));
+        }
+        return best;
+    }
+
+    private static IReadOnlyList<ReleaseAsset> ParseAssets(JsonElement release) =>
+        release.GetProperty("assets").EnumerateArray().Select(a =>
+        {
+            // GitHub fournit une empreinte "sha256:..." pour les fichiers publiés depuis 2025.
+            string? sha = null;
+            if (a.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String &&
+                d.GetString() is { } digest && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                sha = digest["sha256:".Length..];
+
+            return new ReleaseAsset(
+                a.GetProperty("name").GetString() ?? "",
+                a.GetProperty("size").GetInt64(),
+                a.GetProperty("browser_download_url").GetString() ?? "",
+                sha);
+        }).ToList();
 
     internal static IReadOnlyList<ReleaseInfo> Parse(JsonElement releases)
     {
@@ -56,28 +114,13 @@ public sealed partial class GitHubReleaseClient(HttpClient http)
             var match = VersionPattern().Match(tag);
             if (!match.Success) continue;
 
-            var assets = r.GetProperty("assets").EnumerateArray().Select(a =>
-            {
-                // GitHub fournit une empreinte "sha256:..." pour les fichiers publiés depuis 2025.
-                string? sha = null;
-                if (a.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String &&
-                    d.GetString() is { } digest && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
-                    sha = digest["sha256:".Length..];
-
-                return new ReleaseAsset(
-                    a.GetProperty("name").GetString() ?? "",
-                    a.GetProperty("size").GetInt64(),
-                    a.GetProperty("browser_download_url").GetString() ?? "",
-                    sha);
-            }).ToList();
-
             list.Add(new ReleaseInfo(
                 tag,
                 Version.Parse(match.Value),
                 r.GetProperty("published_at").GetDateTimeOffset(),
                 r.GetProperty("html_url").GetString() ?? "",
                 r.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "",
-                assets));
+                ParseAssets(r)));
         }
         return list;
     }

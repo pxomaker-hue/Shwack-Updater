@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Runtime.Versioning;
+using Shwack.Core.Apps;
 using Shwack.Core.Deploy;
 using Shwack.Core.Rcm;
 using Shwack.Core.Releases;
@@ -21,6 +22,8 @@ public sealed record Analysis(
 /// <summary>Assemble les briques : lecture de la carte SD, GitHub, cache, mises à jour.</summary>
 public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache, Settings settings)
 {
+    private readonly AppUpdater _apps = new(github, cache, settings);
+
     public static ShwackService CreateDefault(Settings settings)
     {
         var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
@@ -57,6 +60,16 @@ public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache
 
         return new Analysis(sd, latestHekate, latestAms, rows);
     }
+
+    // ---- Homebrews (.nro) ----
+
+    public Task<IReadOnlyList<AppStatus>> ScanAppsAsync(string sdRoot, AppCatalog catalog,
+        IProgress<string>? log = null, CancellationToken ct = default) =>
+        _apps.ScanAsync(sdRoot, catalog, log, ct);
+
+    public Task<DeployResult> UpdateAppAsync(string sdRoot, AppStatus status,
+        IProgress<string>? log = null, CancellationToken ct = default) =>
+        _apps.InstallAsync(sdRoot, status, log, ct);
 
     public async Task<HekateUpdateResult> UpdateHekateAsync(string sdRoot, ReleaseInfo release,
         IProgress<string>? log = null, CancellationToken ct = default)
