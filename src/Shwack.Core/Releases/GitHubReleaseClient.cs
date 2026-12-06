@@ -25,6 +25,7 @@ public sealed record Repo(string Owner, string Name)
 {
     public static readonly Repo Hekate = new("CTCaer", "hekate");
     public static readonly Repo Atmosphere = new("Atmosphere-NX", "Atmosphere");
+    public static readonly Repo SysPatch = new("impeeza", "sys-patch");
     public string Key => $"{Owner}_{Name}";
 }
 

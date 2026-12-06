@@ -4,6 +4,7 @@ using Shwack.Core.Apps;
 using Shwack.Core.Deploy;
 using Shwack.Core.Firmware;
 using Shwack.Core.Releases;
+using Shwack.Core.Sd;
 using Shwack.Core.Versions;
 
 namespace Shwack.Core.Tests;
@@ -455,6 +456,117 @@ public sealed class DeployerTests : IDisposable
     [InlineData("bootloader/sys/nyx.bin", false)]
     public void Protected_paths(string path, bool expected) =>
         Assert.Equal(expected, Deployer.IsProtected(path));
+}
+
+public class SysPatchTests
+{
+    // Journal réel relevé sur la carte après la mise à jour en 23.0.1, avec sys-patch 1.5.6 trop ancien.
+    internal const string BrokenLog = """
+        [fs]
+        noacidsigchk1=Skipped
+        noacidsigchk2=Skipped
+        noncasigchk_old=Skipped
+        noncasigchk_new=Unpatched
+        nocntchk=Skipped
+        nocntchk2=Patched (sys-patch)
+        [ldr]
+        noacidsigchk=Patched (sys-patch)
+        [es]
+        es1=Skipped
+        es2=Skipped
+        es3=Unpatched
+        [nifm]
+        ctest=Skipped
+        ctest2=Patched (sys-patch)
+        [nim]
+        nim=Unpatched
+        [ssl]
+        disablecaverification1=Disabled
+        [stats]
+        version=1.5.6-2ca9ba8
+        fw_version=23.0.1
+        ams_version=1.12.2
+        is_emummc=1
+        """;
+
+    private static string Healthy => BrokenLog
+        .Replace("noncasigchk_new=Unpatched", "noncasigchk_new=Patched (sys-patch)")
+        .Replace("es3=Unpatched", "es3=Patched (sys-patch)")
+        .Replace("version=1.5.6-2ca9ba8", "version=1.6.3.0-abcdef0");
+
+    private static SysPatchInfo Info(string? log, bool boot2 = true) =>
+        new(true, boot2, log is null ? null : SysPatchLog.Parse(log), new DateTime(2026, 12, 6, 18, 52, 0));
+
+    [Fact]
+    public void Log_is_parsed_and_only_fs_es_ldr_count_as_critical()
+    {
+        var log = SysPatchLog.Parse(BrokenLog);
+        Assert.Equal("1.5.6-2ca9ba8", log.Version);
+        Assert.Equal("23.0.1", log.FirmwareVersion);
+        Assert.True(log.IsEmuMmc);
+        // nim=Unpatched n'empêche pas les jeux de démarrer : pas critique.
+        Assert.Equal(["fs.noncasigchk_new", "es.es3"], log.CriticalUnpatched);
+    }
+
+    [Fact]
+    public void Unpatched_critical_patches_are_an_error_suggesting_the_update()
+    {
+        var row = ShwackService.SysPatchRow(Info(BrokenLog), "v1.6.3.0", new Version(23, 0, 1));
+        Assert.Equal(Level.Error, row.Level);
+        Assert.Equal("1.5.6", row.OnSd);
+        Assert.Contains("fs.noncasigchk_new", row.Detail);
+        Assert.Contains("v1.6.3.0", row.Detail);
+    }
+
+    [Fact]
+    public void Healthy_and_up_to_date_is_ok()
+    {
+        var row = ShwackService.SysPatchRow(Info(Healthy), "v1.6.3.0", new Version(23, 0, 1));
+        Assert.Equal(Level.Ok, row.Level);
+        Assert.Equal("1.6.3.0", row.OnSd);
+    }
+
+    [Fact]
+    public void Newer_release_is_a_warning() =>
+        Assert.Equal(Level.Warning, ShwackService.SysPatchRow(Info(Healthy), "v1.7.0", null).Level);
+
+    [Fact]
+    public void Log_older_than_current_firmware_is_flagged()
+    {
+        var row = ShwackService.SysPatchRow(Info(Healthy), "v1.6.3.0", new Version(23, 5, 0));
+        Assert.Contains("antérieur", row.Detail);
+    }
+
+    [Fact]
+    public void Missing_module_log_or_flag_are_reported()
+    {
+        Assert.Equal(Level.Info, ShwackService.SysPatchRow(new SysPatchInfo(false, false, null, null), null, null).Level);
+        Assert.Equal(Level.Warning, ShwackService.SysPatchRow(Info(null), null, null).Level);
+        var noFlag = ShwackService.SysPatchRow(Info(Healthy, boot2: false), "v1.6.3.0", null);
+        Assert.Equal(Level.Warning, noFlag.Level);
+        Assert.Contains("boot2.flag", noFlag.Detail);
+    }
+
+    [Fact]
+    public void Inspect_reads_module_flag_and_log_from_the_card()
+    {
+        var sd = Directory.CreateTempSubdirectory("shwack-syspatch-").FullName;
+        try
+        {
+            var module = Path.Combine(sd, "atmosphere", "contents", SysPatch.TitleId);
+            Directory.CreateDirectory(Path.Combine(module, "flags"));
+            File.WriteAllBytes(Path.Combine(module, "exefs.nsp"), [1, 2, 3]);
+            File.WriteAllBytes(Path.Combine(module, "flags", "boot2.flag"), []);
+            Directory.CreateDirectory(Path.Combine(sd, "config", "sys-patch"));
+            File.WriteAllText(Path.Combine(sd, "config", "sys-patch", "log.ini"), BrokenLog.Replace("\n", "\r\n"));
+
+            var info = SysPatch.Inspect(sd);
+            Assert.True(info.Installed);
+            Assert.True(info.Boot2Flag);
+            Assert.Equal(["fs.noncasigchk_new", "es.es3"], info.Log!.CriticalUnpatched); // fins de ligne CRLF tolérées
+        }
+        finally { Directory.Delete(sd, recursive: true); }
+    }
 }
 
 public sealed class FirmwareTests : IDisposable

@@ -47,6 +47,11 @@ public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache
         var latestHekate = hekateReleases.MaxBy(r => r.Version);
         var latestAms = amsReleases.MaxBy(r => r.Version);
 
+        // Facultatif : sans réseau (ou quota GitHub épuisé), on analyse quand même le journal de sys-patch.
+        string? latestSysPatch = null;
+        try { latestSysPatch = (await github.GetLatestReleaseAsync(Repo.SysPatch, ct: ct))?.Tag; }
+        catch (HttpRequestException) { }
+
         var rows = new List<StatusRow>
         {
             HekateRow(sd, latestHekate),
@@ -55,6 +60,7 @@ public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache
             PayloadRow(sd),
             AtmosphereRow(sd, latestAms),
             FirmwareRow(sd),
+            SysPatchRow(SysPatch.Inspect(sdRoot), latestSysPatch, settings.ParsedFirmware),
         };
         if (sd.StrayPayloads.Count > 0)
             rows.Add(new StatusRow("Payloads à la racine", string.Join(", ", sd.StrayPayloads), "–", Level.Info,
@@ -271,6 +277,55 @@ public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache
         return latest is not null && sd.Atmosphere.Version < latest.Version
             ? new("Atmosphère", V(sd.Atmosphere.Version), V(latest.Version), Level.Warning, "Mise à jour disponible. " + detail)
             : new("Atmosphère", V(sd.Atmosphere.Version), V(latest?.Version), Level.Ok, "À jour. " + detail);
+    }
+
+    /// <summary>
+    /// État de sys-patch d'après son journal du dernier démarrage. Un "Unpatched" en [fs], [es] ou [ldr]
+    /// signifie que les jeux installés et les forwarders ne démarreront pas : il faut mettre sys-patch à jour.
+    /// </summary>
+    internal static StatusRow SysPatchRow(SysPatchInfo info, string? latestTag, Version? emuMmcFirmware)
+    {
+        const string name = "sys-patch";
+        var latest = latestTag ?? "inconnue";
+
+        if (!info.Installed)
+            return new(name, "absent", latest, Level.Info,
+                "Pas de sys-patch : les jeux installés et les forwarders ne démarreront pas, " +
+                "sauf si tu utilises des sigpatches classiques.");
+
+        var log = info.Log;
+        var onSd = log?.Version is { } v ? v.Split('-')[0] : "installé";
+        var update = latestTag is not null && Apps.AppVersions.Compare(log?.Version, latestTag) < 0;
+        var notes = new List<string>();
+        if (!info.Boot2Flag)
+            notes.Add("flags/boot2.flag absent : Atmosphère risque de ne pas le lancer au démarrage.");
+
+        if (log is null)
+        {
+            notes.Insert(0, "Pas de journal : démarre une fois la console sous CFW (journalisation activée dans config/sys-patch/config.ini).");
+            return new(name, onSd, latest, Level.Warning, string.Join(" ", notes));
+        }
+
+        // Le journal décrit le DERNIER démarrage : il peut dater d'avant une mise à jour du firmware.
+        var when = info.LogDate is { } d ? $" du {d:dd/MM/yyyy HH:mm}" : "";
+        var logFw = log.FirmwareVersion;
+        var context = $"Dernier démarrage{when} : FW {logFw ?? "?"}, Atmosphère {log.AtmosphereVersion ?? "?"}.";
+        if (emuMmcFirmware is not null && Version.TryParse(logFw, out var fw) && fw != emuMmcFirmware)
+            notes.Add($"Journal antérieur à ton firmware actuel ({emuMmcFirmware}) : démarre la console une fois pour le mettre à jour.");
+
+        var unpatched = log.CriticalUnpatched;
+        if (unpatched.Count > 0)
+            return new(name, onSd, latest, Level.Error,
+                $"Patches NON appliqués : {string.Join(", ", unpatched)}. Les jeux installés et les forwarders " +
+                $"ne démarreront pas : mets sys-patch à jour{(update ? $" (→ {latestTag})" : "")}. " +
+                context + (notes.Count > 0 ? " " + string.Join(" ", notes) : ""));
+
+        if (update || !info.Boot2Flag)
+            return new(name, onSd, latest, Level.Warning,
+                (update ? "Mise à jour disponible. " : "") + context + (notes.Count > 0 ? " " + string.Join(" ", notes) : ""));
+
+        return new(name, onSd, latest, Level.Ok,
+            "Patches appliqués. " + context + (notes.Count > 0 ? " " + string.Join(" ", notes) : ""));
     }
 
     private StatusRow FirmwareRow(SdReport sd)
