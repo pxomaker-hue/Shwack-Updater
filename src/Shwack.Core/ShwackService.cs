@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Runtime.Versioning;
 using Shwack.Core.Apps;
 using Shwack.Core.Deploy;
+using Shwack.Core.Firmware;
 using Shwack.Core.Rcm;
 using Shwack.Core.Releases;
 using Shwack.Core.Sd;
@@ -20,7 +21,7 @@ public sealed record Analysis(
     IReadOnlyList<StatusRow> Rows);
 
 /// <summary>Assemble les briques : lecture de la carte SD, GitHub, cache, mises à jour.</summary>
-public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache, Settings settings)
+public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache, Settings settings, FirmwarePrep firmware)
 {
     private readonly AppUpdater _apps = new(github, cache, settings);
 
@@ -28,7 +29,11 @@ public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache
     {
         var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ShwackUpdater/0.1");
-        return new ShwackService(new GitHubReleaseClient(http), new ReleaseCache(http, Settings.CacheDir), settings);
+        return new ShwackService(
+            new GitHubReleaseClient(http),
+            new ReleaseCache(http, Settings.CacheDir),
+            settings,
+            new FirmwarePrep(http));
     }
 
     public async Task<Analysis> AnalyzeAsync(string sdRoot, IProgress<string>? log = null, CancellationToken ct = default)
@@ -70,6 +75,16 @@ public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache
     public Task<DeployResult> UpdateAppAsync(string sdRoot, AppStatus status,
         IProgress<string>? log = null, CancellationToken ct = default) =>
         _apps.InstallAsync(sdRoot, status, log, ct);
+
+    // ---- Firmware (préparation pour Daybreak) ----
+
+    /// <summary>
+    /// Prépare un firmware pour Daybreak à partir d'une source fournie par l'utilisateur (dossier, .zip ou URL).
+    /// Dépose les .nca dans sd:/firmware/&lt;version&gt;/ ; l'installation réelle se fait ensuite sur la console via Daybreak.
+    /// </summary>
+    public Task<FirmwarePrepResult> PrepareFirmwareAsync(string source, bool sourceIsUrl, string sdRoot,
+        string? versionLabel, IProgress<string>? log = null, CancellationToken ct = default) =>
+        firmware.PrepareAsync(source, sourceIsUrl, sdRoot, versionLabel, log, ct);
 
     public async Task<HekateUpdateResult> UpdateHekateAsync(string sdRoot, ReleaseInfo release,
         IProgress<string>? log = null, CancellationToken ct = default)

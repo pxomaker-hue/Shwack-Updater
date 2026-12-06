@@ -388,6 +388,58 @@ public partial class MainWindow : Window
         Log($"Catalogue : {AppCatalog.FilePath}. Relance « Analyser les applis » après modification.");
     }
 
+    // ---- Firmware (préparation pour Daybreak) ----
+
+    private async void OnPrepareFirmwareFromUrl(object sender, RoutedEventArgs e)
+    {
+        var url = FwUrlBox.Text.Trim();
+        if (url.Length == 0) { Log("Colle d'abord un lien de téléchargement dans le champ."); return; }
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            Log("Lien invalide : attendu une URL http(s).");
+            return;
+        }
+        if (!Confirm($"Télécharger le firmware depuis ce lien ?\n\n{url}\n\n" +
+                     "Le fichier (un .zip attendu) sera téléchargé dans un dossier temporaire, contrôlé, " +
+                     "puis déposé sur la carte SD pour Daybreak. Le choix de la source est le tien.")) return;
+        await PrepareFirmwareAsync(url, isUrl: true);
+    }
+
+    private async void OnPrepareFirmwareFromFolder(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "Dossier contenant les fichiers du firmware (.nca)" };
+        if (dialog.ShowDialog(this) != true) return;
+        await PrepareFirmwareAsync(dialog.FolderName, isUrl: false);
+    }
+
+    private async void OnPrepareFirmwareFromZip(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Title = "Archive .zip du firmware", Filter = "Archive ZIP (*.zip)|*.zip" };
+        if (dialog.ShowDialog(this) != true) return;
+        await PrepareFirmwareAsync(dialog.FileName, isUrl: false);
+    }
+
+    private async Task PrepareFirmwareAsync(string source, bool isUrl)
+    {
+        if (SelectedSd is not { } sd) { Log("Choisis d'abord une carte SD (onglet partagé en haut)."); return; }
+        var version = FwVersionBox.Text.Trim();
+
+        await RunBusy(async () =>
+        {
+            var r = await _service.PrepareFirmwareAsync(source, isUrl, sd, version.Length == 0 ? null : version, _log);
+            foreach (var w in r.Warnings) Log("⚠ " + w);
+            Log($"✔ Firmware {r.Version} prêt : {r.FilesCopied} fichier(s) ({r.NcaCount} .nca) dans {r.TargetPath}");
+            FwVersionBox.Text = r.Version;
+            MessageBox.Show(this,
+                $"Firmware {r.Version} déposé sur la carte SD :\n{r.TargetPath}\n\n" +
+                $"{r.NcaCount} fichiers .nca.\n\n" +
+                "Sur la console : Hekate → emuMMC sous CFW → Daybreak → Install → ce dossier.\n" +
+                "Shwack n'installe rien lui-même sur la console.",
+                "Firmware prêt pour Daybreak", MessageBoxButton.OK,
+                r.Warnings.Count == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        });
+    }
+
     // ---- Utilitaires ----
 
     private void Report(DeployResult r)
@@ -428,6 +480,10 @@ public partial class MainWindow : Window
         ScanAppsButton.IsEnabled = !b;
         AppsGrid.IsEnabled = !b;
         UpdateAllAppsButton.IsEnabled = !b && _appStatuses.Any(x => x.State == AppState.UpdateAvailable && x.Asset is not null);
+
+        PrepFwUrlButton.IsEnabled = !b;
+        PrepFwFolderButton.IsEnabled = !b;
+        PrepFwZipButton.IsEnabled = !b;
     }
 
     private bool HasIntegrityProblem() =>

@@ -264,6 +264,71 @@
                         </Border>
                     </Grid>
                 </TabItem>
+
+                <!-- Onglet Firmware -->
+                <TabItem Header="Firmware">
+                    <Grid Margin="0,12,0,0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Source du firmware -->
+                        <Border Grid.Row="0" Style="{StaticResource Card}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.ColumnSpan="3" Text="Prépare un firmware pour Daybreak : il sera déposé dans sd:/firmware/&lt;version&gt;/. L'installation se fait ensuite sur la console, depuis Daybreak. Je n'écris jamais dans l'emuMMC."
+                                           Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,14" />
+
+                                <TextBlock Grid.Row="1" Text="Lien (URL)" Style="{StaticResource FieldLabel}" />
+                                <TextBox x:Name="FwUrlBox" Grid.Row="1" Grid.Column="1" Margin="0,0,8,0"
+                                         VerticalContentAlignment="Center" />
+                                <Button x:Name="PrepFwUrlButton" Grid.Row="1" Grid.Column="2" Content="Télécharger et préparer"
+                                        Click="OnPrepareFirmwareFromUrl" Style="{StaticResource AccentButton}" Margin="0" />
+
+                                <TextBlock Grid.Row="2" Text="ou un fichier local" Style="{StaticResource FieldLabel}" Margin="0,12,10,0" />
+                                <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,12,0,0">
+                                    <Button x:Name="PrepFwFolderButton" Content="Depuis un dossier…" Click="OnPrepareFirmwareFromFolder" />
+                                    <Button x:Name="PrepFwZipButton" Content="Depuis un .zip…" Click="OnPrepareFirmwareFromZip" Margin="0" />
+                                </StackPanel>
+
+                                <TextBlock Grid.Row="3" Text="Version (optionnel)" Style="{StaticResource FieldLabel}" Margin="0,12,10,0" />
+                                <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,12,0,0">
+                                    <TextBox x:Name="FwVersionBox" Width="110" VerticalContentAlignment="Center" />
+                                    <TextBlock Text="laisser vide = détection depuis le nom de la source (ex. 20.1.1)"
+                                               Style="{StaticResource Hint}" Margin="10,0,0,0" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Rappel de la procédure Daybreak -->
+                        <Border Grid.Row="1" Background="{StaticResource BgElevated}" BorderBrush="{StaticResource CardBorder}"
+                                BorderThickness="1" CornerRadius="8" Padding="14,11" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Ensuite, sur la console (Daybreak)" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimary}" Margin="0,0,0,6" />
+                                <TextBlock Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap"
+                                           Text="1. Démarre Hekate puis l'emuMMC sous CFW (Atmosphère doit prendre en charge ce firmware).&#x0a;2. Ouvre Daybreak (dans hbmenu).&#x0a;3. « Install » → choisis le dossier sd:/firmware/&lt;version&gt;/.&#x0a;4. Laisse « Exfat » et les options par défaut, puis valide. Ne coupe pas la console pendant l'opération." />
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Grid.Row="2" VerticalAlignment="Bottom" Margin="2,10,0,0" TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextMuted}" FontSize="12"
+                                   Text="La version exacte n'est pas vérifiable côté PC (fichiers chiffrés) : c'est Daybreak qui l'affichera sur la console. Shwack contrôle seulement qu'il s'agit bien d'un lot de fichiers .nca." />
+                    </Grid>
+                </TabItem>
             </TabControl>
 
             <!-- Journal (partagé) -->

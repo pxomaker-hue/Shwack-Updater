@@ -2,6 +2,7 @@
 using System.Text;
 using Shwack.Core.Apps;
 using Shwack.Core.Deploy;
+using Shwack.Core.Firmware;
 using Shwack.Core.Releases;
 using Shwack.Core.Versions;
 
@@ -357,4 +358,91 @@ public sealed class DeployerTests : IDisposable
     [InlineData("bootloader/sys/nyx.bin", false)]
     public void Protected_paths(string path, bool expected) =>
         Assert.Equal(expected, Deployer.IsProtected(path));
+}
+
+public sealed class FirmwareTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("shwack-fw-test-").FullName;
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private string Dir(string rel)
+    {
+        var p = Path.Combine(_root, rel);
+        Directory.CreateDirectory(p);
+        return p;
+    }
+
+    private static void FakeNca(string dir, string name) =>
+        File.WriteAllBytes(Path.Combine(dir, name), new byte[16]);
+
+    [Theory]
+    [InlineData("Firmware 20.1.1.zip", "20.1.1")]
+    [InlineData("https://exemple.test/HOS-19.0.0-fichiers.zip", "19.0.0")]
+    [InlineData("nightly.zip", null)]            // aucun X.Y.Z
+    [InlineData("firmware_v20.zip", null)]       // pas trois composants
+    public void DetectVersion_reads_three_part_version_from_name(string source, string? expected) =>
+        Assert.Equal(expected, FirmwarePrep.DetectVersion(source));
+
+    [Fact]
+    public void FindFirmwareDir_picks_the_folder_holding_the_most_nca()
+    {
+        var sub = Dir(Path.Combine("archive", "Firmware 20.1.1"));
+        FakeNca(sub, "a.nca");
+        FakeNca(sub, "b.nca");
+        FakeNca(Dir("archive"), "lonely.nca"); // un .nca isolé à côté ne doit pas gagner
+
+        var found = FirmwarePrep.FindFirmwareDir(Path.Combine(_root, "archive"));
+        Assert.Equal(Path.GetFullPath(sub), Path.GetFullPath(found!));
+    }
+
+    [Fact]
+    public void FindFirmwareDir_returns_null_without_nca() =>
+        Assert.Null(FirmwarePrep.FindFirmwareDir(Dir("vide")));
+
+    [Fact]
+    public async Task PrepareAsync_copies_nca_from_a_local_folder_to_firmware_version()
+    {
+        var src = Dir("src/Firmware 20.1.1");
+        for (var i = 0; i < 3; i++) FakeNca(src, $"{i:x2}.nca");
+        File.WriteAllText(Path.Combine(src, "readme.txt"), "info"); // fichier annexe copié aussi
+        var sd = Dir("sd");
+
+        var prep = new FirmwarePrep(new HttpClient());
+        var r = await prep.PrepareAsync(src, sourceIsUrl: false, sd, versionLabel: null);
+
+        Assert.Equal("20.1.1", r.Version); // déduite du nom du dossier
+        Assert.Equal(3, r.NcaCount);
+        Assert.Equal(4, r.FilesCopied);
+        var target = Path.Combine(sd, "firmware", "20.1.1");
+        Assert.Equal(r.TargetPath, target);
+        Assert.True(File.Exists(Path.Combine(target, "00.nca")));
+        Assert.Single(r.Warnings); // moins de 20 .nca → avertissement
+    }
+
+    [Fact]
+    public async Task PrepareAsync_uses_explicit_version_label_and_sanitizes_it()
+    {
+        var src = Dir("src2");
+        FakeNca(src, "x.nca");
+        var sd = Dir("sd2");
+
+        var prep = new FirmwarePrep(new HttpClient());
+        var r = await prep.PrepareAsync(src, sourceIsUrl: false, sd, versionLabel: "20.1.1");
+
+        Assert.Equal("20.1.1", r.Version);
+        Assert.True(Directory.Exists(Path.Combine(sd, "firmware", "20.1.1")));
+    }
+
+    [Fact]
+    public async Task PrepareAsync_rejects_a_folder_without_nca()
+    {
+        var src = Dir("notfw");
+        File.WriteAllText(Path.Combine(src, "random.bin"), "x");
+        var sd = Dir("sd3");
+
+        var prep = new FirmwarePrep(new HttpClient());
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            prep.PrepareAsync(src, sourceIsUrl: false, sd, versionLabel: null));
+    }
 }
