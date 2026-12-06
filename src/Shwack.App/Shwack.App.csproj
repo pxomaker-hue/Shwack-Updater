@@ -10,11 +10,17 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <ApplicationIcon>Assets\shwack.ico</ApplicationIcon>
   </PropertyGroup>
 
-  <!-- Moteur d'injection tiers + pilote, copiés tels quels à côté de l'exe pour une application autonome. -->
+  <!-- Moteur d'injection tiers + pilote, copiés tels quels à côté de l'exe pour une application autonome.
+       ExcludeFromSingleFile : restent des fichiers à part (l'app lance TegraRcmSmash.exe comme processus). -->
   <ItemGroup>
-    <Content Include="tools\**\*" CopyToOutputDirectory="PreserveNewest" Link="tools\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Include="tools\**\*" Link="tools\%(RecursiveDir)%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Content>
   </ItemGroup>
 
 </Project>
