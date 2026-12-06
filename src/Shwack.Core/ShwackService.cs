@@ -323,7 +323,10 @@ public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache
         var logFw = log.FirmwareVersion;
         var context = $"Dernier démarrage{when} : FW {logFw ?? "?"}, Atmosphère {log.AtmosphereVersion ?? "?"}.";
         if (emuMmcFirmware is not null && Version.TryParse(logFw, out var fw) && fw != emuMmcFirmware)
-            notes.Add($"Journal antérieur à ton firmware actuel ({emuMmcFirmware}) : démarre la console une fois pour le mettre à jour.");
+            notes.Add(fw > emuMmcFirmware
+                // La console a démarré sur un firmware plus récent que celui indiqué : ce sont les réglages qui sont en retard.
+                ? $"Le firmware indiqué dans les réglages ({emuMmcFirmware}) est dépassé : la console a démarré en {fw}. Mets-le à jour en haut de la fenêtre."
+                : $"Journal antérieur à ton firmware actuel ({emuMmcFirmware}) : démarre la console une fois pour le mettre à jour.");
 
         var unpatched = log.CriticalUnpatched;
         if (unpatched.Count > 0)

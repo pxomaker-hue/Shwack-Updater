@@ -653,6 +653,15 @@ public class SysPatchTests
     }
 
     [Fact]
+    public void Outdated_firmware_setting_is_blamed_not_the_log()
+    {
+        // Cas réel : réglages restés en 20.5.0 alors que la console a démarré en 23.0.1.
+        var row = ShwackService.SysPatchRow(Info(Healthy), "v1.6.3.0", new Version(20, 5, 0));
+        Assert.Contains("réglages (20.5.0) est dépassé", row.Detail);
+        Assert.DoesNotContain("antérieur", row.Detail);
+    }
+
+    [Fact]
     public void Missing_module_log_or_flag_are_reported()
     {
         Assert.Equal(Level.Info, ShwackService.SysPatchRow(new SysPatchInfo(false, false, null, null), null, null).Level);
