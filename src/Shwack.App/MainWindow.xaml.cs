@@ -9,6 +9,7 @@ using Microsoft.Win32;
 using Shwack.Core;
 using Shwack.Core.Apps;
 using Shwack.Core.Deploy;
+using Shwack.Core.Packages;
 using Shwack.Core.Rcm;
 using Shwack.Core.Sd;
 
@@ -75,6 +76,44 @@ public sealed record AppRowView(AppStatus Status)
     };
 }
 
+/// <summary>Une ligne du tableau des modules système.</summary>
+public sealed record PackageRowView(PackageStatus Status)
+{
+    public string Name => Status.Entry.Name;
+    public string Description => Status.Entry.Description;
+    public string Installed => Status.InstalledVersion ?? (Status.State == PackageState.NotInstalled ? "—" : "?");
+    public string Latest => Status.LatestTag ?? "—";
+    public string Detail => Status.Detail;
+
+    public string Icon => Status.State switch
+    {
+        PackageState.UpToDate => "✔",
+        PackageState.UpdateAvailable => "⬆",
+        PackageState.NotInstalled => "＋",
+        PackageState.Unknown => "？",
+        _ => "✖",
+    };
+
+    public Brush Brush => Status.State switch
+    {
+        PackageState.UpToDate => Brushes.SeaGreen,
+        PackageState.UpdateAvailable => Brushes.DarkOrange,
+        PackageState.NotInstalled => Brushes.SteelBlue,
+        PackageState.Unknown => Brushes.Goldenrod,
+        _ => Brushes.Firebrick,
+    };
+
+    public bool CanInstall => Status.Asset is not null &&
+        Status.State is PackageState.UpdateAvailable or PackageState.NotInstalled or PackageState.Unknown;
+    public Visibility ActionVisibility => CanInstall ? Visibility.Visible : Visibility.Collapsed;
+    public string ActionLabel => Status.State switch
+    {
+        PackageState.NotInstalled => "Installer",
+        PackageState.Unknown => "Réinstaller",
+        _ => "Mettre à jour",
+    };
+}
+
 public partial class MainWindow : Window
 {
     private readonly Settings _settings = Settings.Load();
@@ -83,6 +122,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _rcmTimer;
     private Analysis? _analysis;
     private IReadOnlyList<AppStatus> _appStatuses = [];
+    private IReadOnlyList<PackageStatus> _packageStatuses = [];
     private RcmState _rcmState = RcmState.Absent;
     private bool _busy;
 
@@ -414,6 +454,48 @@ public partial class MainWindow : Window
         Log($"Catalogue : {AppCatalog.FilePath}. Relance « Analyser les applis » après modification.");
     }
 
+    // ---- Modules système ----
+
+    private async void OnScanPackages(object sender, RoutedEventArgs e) => await ScanPackagesAsync();
+
+    private async Task ScanPackagesAsync()
+    {
+        if (SelectedSd is not { } sd) { Log("Choisis d'abord une carte SD."); return; }
+        await RunBusy(async () =>
+        {
+            _packageStatuses = await _service.ScanPackagesAsync(sd, _log);
+            PackagesGrid.ItemsSource = _packageStatuses.Select(s => new PackageRowView(s)).ToList();
+
+            var installed = _packageStatuses.Count(s => s.State is not (PackageState.NotInstalled or PackageState.Error));
+            var updates = _packageStatuses.Count(s => s.State == PackageState.UpdateAvailable);
+            PackagesSummary.Text = $"{installed} installé(s) · {updates} à mettre à jour";
+            Log("Analyse des modules terminée.");
+        });
+    }
+
+    private async void OnInstallPackage(object sender, RoutedEventArgs e)
+    {
+        if (SelectedSd is not { } sd) { Log("Choisis d'abord une carte SD."); return; }
+        if ((sender as FrameworkElement)?.DataContext is not PackageRowView row) return;
+        var s = row.Status;
+        var en = s.Entry;
+
+        var recovery = en.TitleId is { } id
+            ? $"\n\nEn cas de problème au démarrage : supprime depuis le PC le dossier atmosphere/contents/{id}."
+            : "";
+        var warning = en.Warning is { } w ? $"\n\n⚠ {w}" : "";
+        if (!Confirm($"{row.ActionLabel} {en.Name} {s.LatestTag} sur {sd} ?\n\n{en.Description}{warning}{recovery}\n\n" +
+                     $"Les fichiers remplacés seront d'abord sauvegardés dans :\n{_settings.BackupDir}\n" +
+                     "Tes réglages existants dans config/ sont conservés.")) return;
+
+        await RunBusy(async () =>
+        {
+            Report(await _service.InstallPackageAsync(sd, s, _log));
+            Log($"➜ Redémarre la console sous CFW pour charger {en.Name}.");
+        });
+        await ScanPackagesAsync();
+    }
+
     // ---- Firmware (préparation pour Daybreak) ----
 
     private async void OnPrepareFirmwareFromUrl(object sender, RoutedEventArgs e)
@@ -506,6 +588,9 @@ public partial class MainWindow : Window
         ScanAppsButton.IsEnabled = !b;
         AppsGrid.IsEnabled = !b;
         UpdateAllAppsButton.IsEnabled = !b && _appStatuses.Any(x => x.State == AppState.UpdateAvailable && x.Asset is not null);
+
+        ScanPackagesButton.IsEnabled = !b;
+        PackagesGrid.IsEnabled = !b;
 
         PrepFwUrlButton.IsEnabled = !b;
         PrepFwFolderButton.IsEnabled = !b;

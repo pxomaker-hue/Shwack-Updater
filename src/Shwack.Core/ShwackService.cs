@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using Shwack.Core.Apps;
 using Shwack.Core.Deploy;
 using Shwack.Core.Firmware;
+using Shwack.Core.Packages;
 using Shwack.Core.Rcm;
 using Shwack.Core.Releases;
 using Shwack.Core.Sd;
@@ -24,6 +25,7 @@ public sealed record Analysis(
 public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache, Settings settings, FirmwarePrep firmware)
 {
     private readonly AppUpdater _apps = new(github, cache, settings);
+    private readonly PackageManager _packages = new(github, cache, settings);
 
     public static ShwackService CreateDefault(Settings settings)
     {
@@ -85,6 +87,16 @@ public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache
     public Task<AppUninstallResult> UninstallAppAsync(string sdRoot, AppStatus status,
         IProgress<string>? log = null, CancellationToken ct = default) =>
         _apps.UninstallAsync(sdRoot, status, log, ct);
+
+    // ---- Modules système ----
+
+    public Task<IReadOnlyList<PackageStatus>> ScanPackagesAsync(string sdRoot,
+        IProgress<string>? log = null, CancellationToken ct = default) =>
+        _packages.ScanAsync(sdRoot, null, log, ct);
+
+    public Task<DeployResult> InstallPackageAsync(string sdRoot, PackageStatus status,
+        IProgress<string>? log = null, CancellationToken ct = default) =>
+        _packages.InstallAsync(sdRoot, status, log, ct);
 
     // ---- Firmware (préparation pour Daybreak) ----
 

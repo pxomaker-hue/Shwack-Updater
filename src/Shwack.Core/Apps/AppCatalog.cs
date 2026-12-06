@@ -44,7 +44,7 @@ public sealed class AppCatalog
     public int Version { get; set; } = CurrentVersion;
     public List<AppCatalogEntry> Apps { get; set; } = [];
 
-    private const int CurrentVersion = 4;
+    private const int CurrentVersion = 6;
 
     /// <summary>
     /// Sources ajoutées par erreur puis retirées : supprimées des catalogues enregistrés à la migration.
@@ -126,6 +126,14 @@ public sealed class AppCatalog
             new("aio-switch-updater", "All-in-One Switch Updater", "HamletDuFromage", "aio-switch-updater",
                 @"^aio-switch-updater\.zip$", "switch/aio-switch-updater/aio-switch-updater.nro",
                 ZipEntryPattern: @"(^|/)aio-switch-updater\.nro$"),
+            new("90dns-tester", "90DNS Tester", "meganukebmp", "Switch_90DNS_tester",
+                @"^Switch_90DNS_tester\.nro$", "switch/Switch_90DNS_tester/Switch_90DNS_tester.nro"),
+            // La version « stable » date de 2022 ; la réécriture maintenue n'est publiée qu'en préversion.
+            new("nxdumptool", "nxdumptool (rewrite)", "DarkMatterCore", "nxdumptool",
+                @"^nxdt_rw_poc\.nro$", "switch/nxdumptool/nxdt_rw_poc.nro", AllowPrerelease: true),
+            new("cyberfoil", "CyberFoil", "luketanti", "CyberFoil",
+                @"^cyberfoil\.zip$", "switch/CyberFoil/cyberfoil.nro",
+                ZipEntryPattern: @"(^|/)cyberfoil\.nro$"),
             new("simplemodmanager", "SimpleModManager", "nadrino", "SimpleModManager",
                 @"^SimpleModManager\.nro$", "switch/SimpleModManager/SimpleModManager.nro"),
             new("simplemoddownloader", "SimpleModDownloader", "PoloNX", "SimpleModDownloader",

@@ -3,6 +3,7 @@ using System.Text;
 using Shwack.Core.Apps;
 using Shwack.Core.Deploy;
 using Shwack.Core.Firmware;
+using Shwack.Core.Packages;
 using Shwack.Core.Releases;
 using Shwack.Core.Sd;
 using Shwack.Core.Versions;
@@ -456,6 +457,120 @@ public sealed class DeployerTests : IDisposable
     [InlineData("bootloader/sys/nyx.bin", false)]
     public void Protected_paths(string path, bool expected) =>
         Assert.Equal(expected, Deployer.IsProtected(path));
+}
+
+public sealed class PackageTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("shwack-pkg-").FullName;
+    private string Sd => Path.Combine(_root, "sd");
+    private string Backups => Path.Combine(_root, "backups");
+
+    public PackageTests() => Directory.CreateDirectory(Sd);
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private void Put(string rel, string content)
+    {
+        var p = Path.Combine(Sd, rel);
+        Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+        File.WriteAllText(p, content);
+    }
+
+    private static readonly PackageEntry Entry = new("demo", "Démo", "moi", "demo", @"^demo\.zip$",
+        "atmosphere/contents/0100000000000ABC/exefs.nsp", "Module de test",
+        VersionFile: "switch/.overlays/demo.ovl", TitleId: "0100000000000ABC");
+
+    private static RawRelease Release(string tag) =>
+        new(tag, DateTimeOffset.UnixEpoch, "https://exemple.test", "",
+            [new ReleaseAsset("demo.zip", 1, "https://exemple.test/demo.zip", null)]);
+
+    [Theory]
+    [InlineData("atmosphere/contents/0100000000000ABC/exefs.nsp", "atmosphere/contents/0100000000000ABC/exefs.nsp")]
+    [InlineData("atmosphere/exefs_patches/hid/abc.ips", "atmosphere/exefs_patches/hid/abc.ips")]
+    [InlineData("switch/.overlays/demo.ovl", "switch/.overlays/demo.ovl")]
+    [InlineData("config/demo/config.ini", "config/demo/config.ini")]  // absent de la carte : posé
+    [InlineData("README.md", null)]                                    // fichier parasite
+    [InlineData("bootloader/hekate_ipl.ini", null)]                   // jamais Hekate
+    [InlineData("atmosphere/config/system_settings.ini", null)]       // jamais les réglages d'Atmosphère
+    [InlineData("switch/../bootloader/payload.bin", null)]            // le chemin résolu est vérifié
+    public void MapEntry_only_allows_module_folders(string entry, string? expected) =>
+        Assert.Equal(expected, PackageManager.MapEntry(Sd, entry));
+
+    [Fact]
+    public void MapEntry_keeps_existing_user_settings_and_refuses_escapes()
+    {
+        Put("config/demo/config.ini", "mes réglages");
+        Assert.Null(PackageManager.MapEntry(Sd, "config/demo/config.ini"));
+        Assert.Throws<InvalidDataException>(() => PackageManager.MapEntry(Sd, "../evil.bin"));
+    }
+
+    [Fact]
+    public void Deploy_writes_module_files_backs_up_and_preserves_settings()
+    {
+        Put("switch/.overlays/demo.ovl", "ancien overlay");
+        Put("config/demo/config.ini", "mes réglages");
+        var zipPath = Path.Combine(_root, "demo.zip");
+        using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            void Add(string name, string data) { using var w = new StreamWriter(zip.CreateEntry(name).Open()); w.Write(data); }
+            Add("atmosphere/contents/0100000000000ABC/exefs.nsp", "module");
+            Add("atmosphere/contents/0100000000000ABC/flags/boot2.flag", "");
+            Add("switch/.overlays/demo.ovl", "nouvel overlay");
+            Add("config/demo/config.ini", "réglages par défaut");
+            Add("README.md", "doc");
+        }
+
+        var r = PackageManager.Deploy(Sd, zipPath, Backups, "demo");
+
+        Assert.True(r.Success);
+        Assert.Equal("module", File.ReadAllText(Path.Combine(Sd, "atmosphere/contents/0100000000000ABC/exefs.nsp")));
+        Assert.Equal("nouvel overlay", File.ReadAllText(Path.Combine(Sd, "switch/.overlays/demo.ovl")));
+        Assert.Equal("mes réglages", File.ReadAllText(Path.Combine(Sd, "config/demo/config.ini")));
+        Assert.False(File.Exists(Path.Combine(Sd, "README.md")));
+
+        using var backup = ZipFile.OpenRead(r.BackupPath!);
+        Assert.Contains(backup.Entries, e => e.FullName == "switch/.overlays/demo.ovl");
+    }
+
+    [Fact]
+    public void Installed_version_comes_from_the_overlay_nacp_then_the_manifest()
+    {
+        var empty = PackageManager.ReadManifest(Sd);
+        Assert.Null(PackageManager.InstalledVersion(Sd, Entry, empty));
+
+        PackageManager.WriteManifest(Sd, "demo", "v1.0.0");
+        Assert.Equal("v1.0.0", PackageManager.InstalledVersion(Sd, Entry, PackageManager.ReadManifest(Sd)));
+
+        var ovl = Path.Combine(Sd, "switch/.overlays/demo.ovl");
+        Directory.CreateDirectory(Path.GetDirectoryName(ovl)!);
+        File.WriteAllBytes(ovl, VersionReaderTests.FakeNro("Démo", "1.2.0"));
+        Assert.Equal("1.2.0", PackageManager.InstalledVersion(Sd, Entry, PackageManager.ReadManifest(Sd)));
+    }
+
+    [Fact]
+    public void Classify_covers_each_state()
+    {
+        var rel = Release("v1.2.0");
+        var asset = rel.Assets[0];
+        Assert.Equal(PackageState.NotInstalled, PackageManager.Classify(Entry, false, null, rel, asset).State);
+        Assert.Equal(PackageState.Unknown, PackageManager.Classify(Entry, true, null, rel, asset).State);
+        Assert.Equal(PackageState.UpdateAvailable, PackageManager.Classify(Entry, true, "1.1.0", rel, asset).State);
+        Assert.Equal(PackageState.UpToDate, PackageManager.Classify(Entry, true, "1.2.0", rel, asset).State);
+        Assert.Equal(PackageState.Error, PackageManager.Classify(Entry, true, "1.2.0", null, null).State);
+        Assert.Equal(PackageState.Error, PackageManager.Classify(Entry, true, "1.2.0", rel, null).State);
+    }
+
+    [Fact]
+    public void Default_catalog_is_well_formed()
+    {
+        var all = PackageCatalog.Default;
+        Assert.Equal(all.Count, all.Select(e => e.Id).Distinct().Count());
+        foreach (var e in all)
+        {
+            Assert.Equal(e.MarkerPath, PackageManager.MapEntry(Sd, e.MarkerPath)); // le témoin est bien dans un dossier autorisé
+            Assert.False(string.IsNullOrWhiteSpace(e.Description));
+        }
+        Assert.DoesNotContain(all, e => e.Id.Contains("ldn", StringComparison.OrdinalIgnoreCase)); // incompatible AMS 1.12
+    }
 }
 
 public class SysPatchTests
