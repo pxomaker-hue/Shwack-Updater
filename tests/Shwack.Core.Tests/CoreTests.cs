@@ -260,6 +260,23 @@ public class AppTests
         }
     }
 
+    [Fact]
+    public void Migration_removes_retired_sources_and_keeps_user_entries()
+    {
+        var mine = new AppCatalogEntry("mon-appli", "Mon appli", "moi", "mon-depot", @"^x\.nro$", "switch/x.nro");
+        var retired = new AppCatalogEntry("sigpatches-updater", "Sigpatches Updater", "HamletDuFromage",
+            "sigpatches-updater", @"^sigpatches-updater\.zip$", "switch/sigpatches-updater/sigpatches-updater.nro");
+        var old = new AppCatalog { Version = 3, Apps = [mine, retired] };
+
+        var migrated = AppCatalog.Migrate(old, save: false);
+
+        Assert.DoesNotContain(migrated.Apps, a => a.Id == "sigpatches-updater");
+        Assert.Contains(migrated.Apps, a => a.Id == "mon-appli");       // entrée perso conservée
+        Assert.Contains(migrated.Apps, a => a.Id == "aio-switch-updater"); // défauts ajoutés
+        Assert.True(migrated.Version > 3);
+        Assert.DoesNotContain(AppCatalog.Default().Apps, a => AppCatalog.RetiredIds.Contains(a.Id));
+    }
+
     private static (string Root, string Sd, string Backups) UninstallFixture()
     {
         var root = Directory.CreateTempSubdirectory("shwack-uninstall-").FullName;

@@ -44,7 +44,14 @@ public sealed class AppCatalog
     public int Version { get; set; } = CurrentVersion;
     public List<AppCatalogEntry> Apps { get; set; } = [];
 
-    private const int CurrentVersion = 3;
+    private const int CurrentVersion = 4;
+
+    /// <summary>
+    /// Sources ajoutées par erreur puis retirées : supprimées des catalogues enregistrés à la migration.
+    /// sigpatches-updater : abandonné depuis 2020, ne fournit plus de sigpatches pour les firmwares actuels.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> RetiredIds =
+        new HashSet<string>(["sigpatches-updater"], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Chemin du fichier catalogue éditable (%AppData%\ShwackUpdater\apps.json).</summary>
     public static string FilePath => Path.Combine(Settings.AppDataDir, "apps.json");
@@ -67,17 +74,22 @@ public sealed class AppCatalog
         return def;
     }
 
-    /// <summary>Ajoute les nouvelles sources par défaut à un catalogue plus ancien, sans toucher aux entrées de l'utilisateur.</summary>
-    private static AppCatalog Migrate(AppCatalog loaded)
+    /// <summary>
+    /// Met à niveau un catalogue plus ancien : retire les sources abandonnées et ajoute les nouvelles sources par défaut.
+    /// Les autres entrées de l'utilisateur ne sont pas touchées.
+    /// </summary>
+    internal static AppCatalog Migrate(AppCatalog loaded, bool save = true)
     {
         if (loaded.Version >= CurrentVersion) return loaded;
+
+        loaded.Apps.RemoveAll(a => RetiredIds.Contains(a.Id));
 
         var ids = loaded.Apps.Select(a => a.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var e in Default().Apps)
             if (ids.Add(e.Id)) loaded.Apps.Add(e);
 
         loaded.Version = CurrentVersion;
-        loaded.Save();
+        if (save) loaded.Save();
         return loaded;
     }
 
@@ -114,9 +126,6 @@ public sealed class AppCatalog
             new("aio-switch-updater", "All-in-One Switch Updater", "HamletDuFromage", "aio-switch-updater",
                 @"^aio-switch-updater\.zip$", "switch/aio-switch-updater/aio-switch-updater.nro",
                 ZipEntryPattern: @"(^|/)aio-switch-updater\.nro$"),
-            new("sigpatches-updater", "Sigpatches Updater", "HamletDuFromage", "sigpatches-updater",
-                @"^sigpatches-updater\.zip$", "switch/sigpatches-updater/sigpatches-updater.nro",
-                ZipEntryPattern: @"(^|/)sigpatches-updater\.nro$"),
             new("simplemodmanager", "SimpleModManager", "nadrino", "SimpleModManager",
                 @"^SimpleModManager\.nro$", "switch/SimpleModManager/SimpleModManager.nro"),
             new("simplemoddownloader", "SimpleModDownloader", "PoloNX", "SimpleModDownloader",
