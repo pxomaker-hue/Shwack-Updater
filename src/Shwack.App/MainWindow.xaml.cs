@@ -599,8 +599,8 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Jeux et mises à jour (.nsp)",
-            Filter = "Jeux Switch (*.nsp;*.nsz)|*.nsp;*.nsz|Tous les fichiers (*.*)|*.*",
+            Title = "Jeux et mises à jour (.nsp, .nsz, .xci, .xcz)",
+            Filter = "Jeux Switch (*.nsp;*.nsz;*.xci;*.xcz)|*.nsp;*.nsz;*.xci;*.xcz|Tous les fichiers (*.*)|*.*",
             Multiselect = true,
         };
         if (dialog.ShowDialog(this) != true) return;
@@ -609,10 +609,10 @@ public partial class MainWindow : Window
 
     private async void OnPickGamesFolder(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFolderDialog { Title = "Dossier contenant des .nsp (sous-dossiers compris)" };
+        var dialog = new OpenFolderDialog { Title = "Dossier contenant des jeux (sous-dossiers compris)" };
         if (dialog.ShowDialog(this) != true) return;
         var files = ShwackService.FindGameFiles(dialog.FolderName);
-        if (files.Count == 0) { Log($"Aucun .nsp dans {dialog.FolderName}."); return; }
+        if (files.Count == 0) { Log($"Aucun fichier de jeu (.nsp, .nsz, .xci, .xcz) dans {dialog.FolderName}."); return; }
         await InspectGamesAsync(files);
     }
 
@@ -622,21 +622,41 @@ public partial class MainWindow : Window
         {
             var result = await _service.InspectGamesAsync(files, SelectedSd, _log);
             // On ajoute à la liste (en remplaçant un fichier déjà lu) pour pouvoir croiser jeu de base et mise à jour.
-            foreach (var g in result.Games)
-            {
-                _games.RemoveAll(x => string.Equals(x.Path, g.Path, StringComparison.OrdinalIgnoreCase));
-                _games.Add(g);
-            }
-            _games = _games.OrderBy(g => g.BaseTitleId ?? ulong.MaxValue).ThenBy(g => g.Kind).ThenBy(g => g.FileName).ToList();
-            GamesGrid.ItemsSource = _games.Select(g => new GameRowView(g, NspInspector.Advice(g, _games))).ToList();
-
-            var withFrench = _games.Count(g => g.HasFrench == true);
-            var errors = _games.Count(g => g.Error is not null);
-            GamesSummary.Text = $"{_games.Count} fichier(s) · {withFrench} avec le français" + (errors > 0 ? $" · {errors} illisible(s)" : "");
-            foreach (var g in result.Games.Where(g => g.Error is not null)) Log($"⚠ {g.FileName} : {g.Error}");
-            Log("Lecture des jeux terminée.");
+            var paths = result.Games.Select(g => g.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            _games.RemoveAll(x => x.Kind == GameKind.Installed || paths.Contains(x.Path));
+            _games.AddRange(result.Games);
+            ShowGames(result.Games);
         });
         ShowKeys();
+    }
+
+    private async void OnInstalledGames(object sender, RoutedEventArgs e)
+    {
+        if (SelectedSd is not { } sd) { Log("Choisis d'abord une carte SD."); return; }
+        await RunBusy(() =>
+        {
+            var scan = ShwackService.LoadInstalledGames(sd);
+            Log($"Export de la console : {scan.Path} (écrit le {scan.WrittenAt:dd/MM/yyyy à HH:mm}).");
+            if (DateTime.Now - scan.WrittenAt > TimeSpan.FromDays(7))
+                Log("⚠ Cet export a plus d'une semaine : relance Shwack Export sur la console pour le mettre à jour.");
+            _games = scan.Games.ToList(); // la liste de la console remplace celle des fichiers
+            ShowGames(scan.Games);
+            return Task.CompletedTask;
+        });
+    }
+
+    private void ShowGames(IReadOnlyList<GameInfo> added)
+    {
+        _games = _games.OrderBy(g => g.Kind == GameKind.Installed ? 0UL : g.BaseTitleId ?? ulong.MaxValue)
+            .ThenBy(g => g.Kind == GameKind.Installed ? g.Name : "", StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(g => g.Kind).ThenBy(g => g.FileName).ToList();
+        GamesGrid.ItemsSource = _games.Select(g => new GameRowView(g, NspInspector.Advice(g, _games))).ToList();
+
+        var withFrench = _games.Count(g => g.HasFrench == true);
+        var errors = _games.Count(g => g.Error is not null);
+        GamesSummary.Text = $"{_games.Count} titre(s) · {withFrench} avec le français" + (errors > 0 ? $" · {errors} illisible(s)" : "");
+        foreach (var g in added.Where(g => g.Error is not null)) Log($"⚠ {g.Name} : {g.Error}");
+        Log("Lecture des jeux terminée.");
     }
 
     // ---- Utilitaires ----
@@ -689,6 +709,7 @@ public partial class MainWindow : Window
 
         PickGamesButton.IsEnabled = !b;
         PickGamesFolderButton.IsEnabled = !b;
+        InstalledGamesButton.IsEnabled = !b;
     }
 
     private bool HasIntegrityProblem() =>

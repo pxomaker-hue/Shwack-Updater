@@ -130,12 +130,15 @@ public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache
         {
             ct.ThrowIfCancellationRequested();
             log?.Report($"Lecture de {Path.GetFileName(path)}…");
-            games.Add(await Task.Run(() => NspInspector.Inspect(path, keys), ct));
+            games.AddRange(await Task.Run(() => NspInspector.Inspect(path, keys), ct));
         }
         return new GameScanResult(keysPath, games);
     }
 
-    /// <summary>Fichiers .nsp / .nsz d'un dossier (sous-dossiers compris), triés par nom.</summary>
+    /// <summary>Jeux installés sur la console, d'après l'export de Shwack Export sur la carte SD.</summary>
+    public static InstalledGames.Scan LoadInstalledGames(string sdRoot) => InstalledGames.Load(sdRoot);
+
+    /// <summary>Fichiers de jeux (.nsp, .nsz, .xci, .xcz) d'un dossier (sous-dossiers compris), triés par nom.</summary>
     public static IReadOnlyList<string> FindGameFiles(string folder) =>
         Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
             .Where(f => NspInspector.Extensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))

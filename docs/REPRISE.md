@@ -19,6 +19,7 @@ exe republié dans `publish\`.
 | `49c95f9` | Message sys-patch correct quand le firmware des réglages est dépassé |
 | PR #1 | NX Locale Switcher au catalogue (catalogue v7) |
 | PR #2 | Onglet **Jeux** : langues des `.nsp` lues sur le PC (`Games/`) |
+| (master) | `compiler.bat`. Puis XCI / NSZ / XCZ, titres NACP compressés (FW 21+), jeux installés via **Shwack Export** |
 
 ## 2. Points techniques à connaître
 
@@ -60,7 +61,22 @@ exe republié dans `publish\`.
   Le `.cnmt` de la NCA « meta » donne le type exact (jeu / mise à jour / DLC) et la version.
 - Clés : **uniquement le prod.keys de l'utilisateur** (Lockpick_RCM → `sd:/switch/prod.keys`, ou
   `%USERPROFILE%\.switch\prod.keys`, ou le réglage `ProdKeysPath`). Ne jamais embarquer ni télécharger de clés.
-- Non pris en charge : NSZ compressé (message clair), XCI, tickets personnalisés, NCA2/NCA0.
+- Formats : `.nsp` (PFS0), `.xci` (HEAD à 0x100, ou 0x1100 avec zone de clé ; HFS0 racine → partition `secure`),
+  `.nsz`/`.xcz` (NCZ : 0x4000 octets d'origine chiffrés, puis contenu **en clair** compressé zstd, solide ou
+  `NCZBLOCK` ; dépendance ZstdSharp.Port, MIT). Un fichier peut contenir plusieurs titres : un par `.cnmt`.
+- NACP : depuis FW 21, titres possiblement compressés (`TitlesDataFormat` à 0x3215 = 1 → u16 taille à 0x0,
+  DEFLATE brut à 0x2, 32 entrées de 0x300). Offsets vérifiés contre `nacp.h` de libnx.
+- Non pris en charge : tickets personnalisés, NCA2/NCA0.
+
+### Jeux installés (Shwack Export)
+- Le dossier Nintendo de l'emuMMC est `sd:/emuMMC/SD00/Nintendo` (pas `sd:/Nintendo`). Son contenu est chiffré
+  avec une clé propre à la console (NAX0, sd_seed) et les **tickets restent dans la NAND** : illisible depuis le PC.
+- Donc un homebrew (`homebrew/shwack-export`, C + libnx) lit sur la console `ns` (liste des jeux, versions
+  installées, NACP brut en base64) et écrit `sd:/switch/shwack/installed-games.json`, lu par `InstalledGames`.
+- Compilé par `.github/workflows/shwack-export.yml` (image devkitpro/devkita64) à chaque push dans
+  `homebrew/shwack-export/`, publié en release `export-v<APP_VERSION>`. **Monter APP_VERSION** dans le Makefile
+  pour une nouvelle release. Au catalogue (v8) : le dépôt Shwack-Updater lui-même → toute future release de ce
+  dépôt doit contenir `shwack-export.nro`, sinon l'onglet Applis ne trouvera plus l'asset.
 - Une clé manquante (`titlekek_13`…) = prod.keys trop ancien : refaire Lockpick_RCM après la MAJ firmware.
 
 ### Publication

@@ -361,9 +361,11 @@
 
                         <Grid Grid.Row="0" Margin="0,0,0,12">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                                <Button x:Name="PickGamesButton" Content="Choisir des .nsp…" Click="OnPickGames"
+                                <Button x:Name="PickGamesButton" Content="Choisir des fichiers…" Click="OnPickGames"
                                         Style="{StaticResource AccentButton}" MinWidth="150" />
                                 <Button x:Name="PickGamesFolderButton" Content="Tout un dossier…" Click="OnPickGamesFolder" />
+                                <Button x:Name="InstalledGamesButton" Content="Jeux installés (console)" Click="OnInstalledGames"
+                                        ToolTip="Lit sd:/switch/shwack/installed-games.json, écrit sur la console par Shwack Export" />
                                 <TextBlock x:Name="GamesSummary" VerticalAlignment="Center" Margin="4,0,0,0"
                                            FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" />
                             </StackPanel>
@@ -436,7 +438,7 @@
 
                         <TextBlock Grid.Row="2" Margin="2,10,0,0" TextWrapping="Wrap" FontSize="12"
                                    Foreground="{StaticResource TextMuted}"
-                                   Text="Ajoute le jeu ET sa mise à jour : le français arrive souvent avec une mise à jour. Les langues affichées sont celles que le jeu déclare. Lecture seule : rien n'est modifié ni envoyé. Les clés viennent de ta console (Lockpick_RCM → sd:/switch/prod.keys) ; Shwack n'en fournit aucune." />
+                                   Text="Fichiers .nsp, .nsz, .xci, .xcz : ajoute le jeu ET sa mise à jour, le français arrive souvent avec une mise à jour. Clés : celles de ta console (Lockpick_RCM → sd:/switch/prod.keys), Shwack n'en fournit aucune. Jeux déjà installés : installe « Shwack Export » (onglet Applis), lance-le sur la console, puis clique sur « Jeux installés (console) ». Lecture seule : rien n'est modifié ni envoyé." />
                     </Grid>
                 </TabItem>
 

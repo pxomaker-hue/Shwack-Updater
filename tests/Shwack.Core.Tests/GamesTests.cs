@@ -101,7 +101,7 @@ public class GamesTests
         var keys = Fake.Keys();
         var nsp = Fake.Nsp(keys, 0x0100ABCD12340000, ContentMetaType.Application, 0, Fake.Nacp("G", null, "1.0", GameLanguage.French));
         var other = KeySet.Parse(Fake.KeyLines(headerKeyByte: 0x55));
-        var ex = Assert.Throws<InvalidDataException>(() => NspInspector.Inspect("x.nsp", NspInspector.ReaderFor(new MemoryStream(nsp)), other));
+        var ex = Assert.Throws<InvalidDataException>(() => NspInspector.Inspect("x.nsp", NspInspector.ReaderFor(new MemoryStream(nsp)), nsp.Length, other));
         Assert.Contains("header_key", ex.Message);
     }
 
@@ -115,12 +115,12 @@ public class GamesTests
         try
         {
             var partial = KeySet.Parse(Fake.KeyLines().Where(l => !l.StartsWith("titlekek")));
-            var info = NspInspector.Inspect(path, partial);
+            var info = Assert.Single(NspInspector.Inspect(path, partial));
             Assert.NotNull(info.Error);
             Assert.Contains("titlekek_0a", info.Error);
             Assert.Equal(info.Error, NspInspector.Advice(info, [info]));
 
-            Assert.Null(NspInspector.Inspect(path, keys).Error); // avec toutes les clés, depuis un vrai fichier
+            Assert.Null(Assert.Single(NspInspector.Inspect(path, keys)).Error); // avec toutes les clés, depuis un vrai fichier
         }
         finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
     }
@@ -129,8 +129,113 @@ public class GamesTests
     public void Non_nsp_file_is_rejected()
     {
         var ex = Assert.Throws<InvalidDataException>(() =>
-            NspInspector.Inspect("x.nsp", NspInspector.ReaderFor(new MemoryStream(new byte[64])), Fake.Keys()));
-        Assert.Contains("PFS0", ex.Message);
+            NspInspector.Inspect("x.nsp", NspInspector.ReaderFor(new MemoryStream(new byte[64])), 64, Fake.Keys()));
+        Assert.Contains("Format non reconnu", ex.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Cartridge_with_base_update_and_dlc_lists_each_title(bool withKeyArea)
+    {
+        var keys = Fake.Keys();
+        var files = Fake.Title(keys, 0x0100ABCD12340000, ContentMetaType.Application, 0,
+                Fake.Nacp("Test Game", null, "1.0.0", GameLanguage.AmericanEnglish), titleKeyCrypto: false)
+            .Concat(Fake.Title(keys, 0x0100ABCD12340800, ContentMetaType.Patch, 0x10000,
+                Fake.Nacp("Test Game", "Jeu Test", "1.1.0", GameLanguage.AmericanEnglish, GameLanguage.French), titleKeyCrypto: false))
+            .Concat(Fake.Title(keys, 0x0100ABCD12341001, ContentMetaType.AddOnContent, 0, nacp: null));
+
+        var games = InspectAll("jeu.xci", Fake.Xci(files, withKeyArea), keys);
+
+        Assert.Equal([GameKind.Base, GameKind.Update, GameKind.Dlc], games.Select(g => g.Kind));
+        Assert.All(games, g => Assert.Null(g.Error));
+        Assert.False(games[0].HasFrench);
+        Assert.True(games[1].HasFrench);
+        Assert.Null(games[2].Nacp);
+        Assert.Contains("l'ajoute", NspInspector.Advice(games[0], games));
+        Assert.Contains("DLC", NspInspector.Advice(games[2], games));
+    }
+
+    [Theory]
+    [InlineData(Fake.Pack.NszSolid)]
+    [InlineData(Fake.Pack.NszBlock)]
+    public void Compressed_nsz_is_read(Fake.Pack pack)
+    {
+        var keys = Fake.Keys();
+        var nsz = Fake.Nsp(keys, 0x0100ABCD12340800, ContentMetaType.Patch, 0x20000,
+            Fake.Nacp("Test Game", "Jeu Test", "1.2.0", GameLanguage.French, GameLanguage.German), pack);
+        var g = Inspect("maj.nsz", nsz, keys);
+        Assert.Null(g.Error);
+        Assert.Equal(GameKind.Update, g.Kind);
+        Assert.Equal("Jeu Test", g.Name);
+        Assert.Equal("1.2.0", g.Nacp!.DisplayVersion); // lu dans la partie en clair, après 0x4000
+        Assert.True(g.HasFrench);
+    }
+
+    [Fact]
+    public void Compressed_titles_format_of_recent_games_is_read()
+    {
+        var titles = new byte[32 * 0x300];
+        Encoding.UTF8.GetBytes("Jeu récent").CopyTo(titles, (int)GameLanguage.French * 0x300);
+        Encoding.UTF8.GetBytes("Recent game").CopyTo(titles, 0);
+        var packed = new MemoryStream();
+        using (var deflate = new System.IO.Compression.DeflateStream(packed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+            deflate.Write(titles);
+
+        var nacp = Fake.Nacp("", null, "2.0.0", GameLanguage.French);
+        Array.Clear(nacp, 0, 0x3000);
+        BinaryPrimitives.WriteUInt16LittleEndian(nacp, (ushort)packed.Length);
+        packed.ToArray().CopyTo(nacp, 2);
+        nacp[0x3215] = 1; // TitlesDataFormat
+
+        var parsed = Nacp.Parse(nacp);
+        Assert.Equal("Jeu récent", parsed.Name);
+        Assert.True(parsed.HasFrench);
+    }
+
+    [Fact]
+    public void Console_export_lists_installed_games_with_update_and_dlc()
+    {
+        var french = Convert.ToBase64String(Fake.Nacp("Game A", "Jeu A", "1.3.0", GameLanguage.AmericanEnglish, GameLanguage.French));
+        var english = Convert.ToBase64String(Fake.Nacp("Game B", null, "1.0.0", GameLanguage.AmericanEnglish));
+        var json = $$"""
+            {"format": 1, "tool": "shwack-export 1.0.0", "games": [
+              {"id": "0100AAAA00000000", "contents": [{"type": 128, "version": 0, "storage": 5, "id": "0100AAAA00000000"},
+                                                      {"type": 129, "version": 196608, "storage": 5, "id": "0100AAAA00000800"},
+                                                      {"type": 130, "version": 0, "storage": 5, "id": "0100AAAA00001001"}],
+               "nacp": "{{french}}"},
+              {"id": "0100BBBB00000000", "contents": [{"type": 128, "version": 0, "storage": 5, "id": "0100BBBB00000000"}], "nacp": "{{english}}"},
+              {"id": "0100CCCC00000000", "contents": [{"type": 128, "version": 0, "storage": 2, "id": "0100CCCC00000000"}], "error": "0x1234"}
+            ]}
+            """;
+        var games = InstalledGames.Parse(json);
+
+        Assert.Equal(3, games.Count);
+        var a = games.Single(g => g.TitleIdText == "0100AAAA00000000");
+        Assert.Equal("Jeu A", a.Name);
+        Assert.Equal(GameKind.Installed, a.Kind);
+        Assert.True(a.HasFrench);
+        Assert.Equal("1.3.0 (v196608)", a.VersionText);
+        Assert.Equal("Installé · mise à jour v196608 · 1 DLC", a.FileName);
+
+        var b = games.Single(g => g.TitleIdText == "0100BBBB00000000");
+        Assert.False(b.HasFrench);
+        Assert.Contains("aucune mise à jour n'est installée", NspInspector.Advice(b, games));
+
+        var c = games.Single(g => g.TitleIdText == "0100CCCC00000000");
+        Assert.Contains("cartouche", c.Error);
+    }
+
+    [Fact]
+    public void Missing_console_export_explains_what_to_do()
+    {
+        var sd = Directory.CreateTempSubdirectory("shwack-sd-").FullName;
+        try
+        {
+            var ex = Assert.Throws<FileNotFoundException>(() => InstalledGames.Load(sd));
+            Assert.Contains("Shwack Export", ex.Message);
+        }
+        finally { Directory.Delete(sd, recursive: true); }
     }
 
     [Theory]
@@ -139,11 +244,13 @@ public class GamesTests
     [InlineData(0x0100ABCD12341001UL, GameKind.Dlc)]
     public void Kind_is_deduced_from_title_id(ulong id, GameKind kind) => Assert.Equal(kind, NspInspector.KindFromId(id));
 
-    private static GameInfo Inspect(string name, byte[] nsp, KeySet keys) =>
-        NspInspector.Inspect(name, NspInspector.ReaderFor(new MemoryStream(nsp)), keys);
+    private static IReadOnlyList<GameInfo> InspectAll(string name, byte[] file, KeySet keys) =>
+        NspInspector.Inspect(name, NspInspector.ReaderFor(new MemoryStream(file)), file.Length, keys);
+
+    private static GameInfo Inspect(string name, byte[] file, KeySet keys) => Assert.Single(InspectAll(name, file, keys));
 
     /// <summary>Fabrique des fichiers Switch minimaux, chiffrés comme les vrais, avec des clés de test.</summary>
-    private static class Fake
+    public static class Fake
     {
         private const int KeyGeneration = 0x0B; // → clés d'index 0a
 
@@ -168,27 +275,122 @@ public class GamesTests
             return d;
         }
 
-        public static byte[] Nsp(KeySet keys, ulong titleId, ContentMetaType type, uint version, byte[] nacp)
+        public enum Pack { Nsp, NszSolid, NszBlock }
+
+        /// <summary>Fichiers d'un titre : NCA meta (.cnmt), NCA de contrôle (.nca ou .ncz) et ticket éventuel.</summary>
+        public static List<(string Name, byte[] Data)> Title(KeySet keys, ulong titleId, ContentMetaType type, uint version,
+            byte[]? nacp, bool titleKeyCrypto = true, Pack pack = Pack.Nsp)
         {
             var rightsId = new byte[16];
             BinaryPrimitives.WriteUInt64BigEndian(rightsId, titleId);
             rightsId[15] = KeyGeneration;
             var titleKey = Enumerable.Range(0, 16).Select(i => (byte)(0xA0 + i)).ToArray();
+            var files = new List<(string Name, byte[] Data)>();
+            var records = new List<(string Id, CnmtContentType Type)>();
 
-            var romfs = RomFsImage(("icon_AmericanEnglish.dat", new byte[37]), ("control.nacp", nacp));
-            var control = NcaImage(keys, NcaContentType.Control, titleId, romfs, isRomFs: true, rightsId, titleKey);
+            if (nacp is not null)
+            {
+                var controlId = $"c0{titleId:x16}{(byte)type:x2}000000000000";
+                var romfs = RomFsImage(("icon_AmericanEnglish.dat", new byte[37]), ("control.nacp", nacp));
+                var (control, plain) = NcaImage(keys, NcaContentType.Control, titleId, romfs, isRomFs: true,
+                    titleKeyCrypto ? rightsId : null, titleKey);
+                files.Add(pack == Pack.Nsp ? ($"{controlId}.nca", control) : ($"{controlId}.ncz", NczImage(control, plain, pack == Pack.NszBlock)));
+                records.Add((controlId, CnmtContentType.Control));
+            }
 
-            var cnmt = new byte[0x20];
+            const int extended = 0x10;
+            var cnmt = new byte[0x20 + extended + records.Count * 0x38];
             BinaryPrimitives.WriteUInt64LittleEndian(cnmt, titleId);
             BinaryPrimitives.WriteUInt32LittleEndian(cnmt.AsSpan(8), version);
             cnmt[0x0C] = (byte)type;
+            BinaryPrimitives.WriteUInt16LittleEndian(cnmt.AsSpan(0x0E), extended);
+            BinaryPrimitives.WriteUInt16LittleEndian(cnmt.AsSpan(0x10), (ushort)records.Count);
+            for (var r = 0; r < records.Count; r++)
+            {
+                var at = 0x20 + extended + r * 0x38;
+                Convert.FromHexString(records[r].Id).CopyTo(cnmt, at + 0x20);
+                cnmt[at + 0x36] = (byte)records[r].Type;
+            }
             var metaPfs = Pfs0Image(($"{type}_{titleId:x16}.cnmt", cnmt));
-            var meta = NcaImage(keys, NcaContentType.Meta, titleId, metaPfs, isRomFs: false, rightsId: null, titleKey: null);
+            var (meta, _) = NcaImage(keys, NcaContentType.Meta, titleId, metaPfs, isRomFs: false, rightsId: null, titleKey: null);
+            files.Insert(0, ($"{titleId:x16}{(byte)type:x2}.cnmt.nca", meta));
 
-            return Pfs0Image(
-                ("aaaa.cnmt.nca", meta),
-                ("bbbb.nca", control),
-                (Convert.ToHexString(rightsId).ToLowerInvariant() + ".tik", Ticket(keys, rightsId, titleKey)));
+            if (titleKeyCrypto && nacp is not null)
+                files.Add((Convert.ToHexString(rightsId).ToLowerInvariant() + ".tik", Ticket(keys, rightsId, titleKey)));
+            return files;
+        }
+
+        public static byte[] Nsp(KeySet keys, ulong titleId, ContentMetaType type, uint version, byte[] nacp, Pack pack = Pack.Nsp) =>
+            Pfs0Image(Title(keys, titleId, type, version, nacp, pack: pack).ToArray());
+
+        /// <summary>NCZ : 0x4000 premiers octets d'origine, en-tête NCZSECTN, puis le reste EN CLAIR compressé en zstd.</summary>
+        private static byte[] NczImage(byte[] encrypted, byte[] plain, bool blocks)
+        {
+            Assert.True(plain.Length > 0x4000); // la NCA de test doit dépasser 0x4000 pour exercer la zone mixte
+            var ms = new MemoryStream();
+            ms.Write(encrypted, 0, 0x4000);
+            ms.Write("NCZSECTN"u8);
+            ms.Write(BitConverter.GetBytes(1L));
+            ms.Write(new byte[0x40]);
+            var body = plain.AsSpan(0x4000).ToArray();
+            using var compressor = new ZstdSharp.Compressor();
+            if (!blocks)
+            {
+                ms.Write(compressor.Wrap(body));
+                return ms.ToArray();
+            }
+            const int exponent = 14;
+            var size = 1 << exponent;
+            var chunks = body.Chunk(size).ToList();
+            // dernier bloc stocké tel quel pour couvrir les deux cas (compressé / brut)
+            var stored = chunks.Select((c, k) => k == chunks.Count - 1 ? c : compressor.Wrap(c).ToArray()).ToList();
+            ms.Write("NCZBLOCK"u8);
+            ms.Write([2, 1, 0, exponent]);
+            ms.Write(BitConverter.GetBytes(chunks.Count));
+            ms.Write(BitConverter.GetBytes((long)body.Length));
+            foreach (var c in stored) ms.Write(BitConverter.GetBytes(c.Length));
+            foreach (var c in stored) ms.Write(c);
+            return ms.ToArray();
+        }
+
+        public static byte[] Hfs0Image(params (string Name, byte[] Data)[] files)
+        {
+            var strings = new MemoryStream();
+            var nameOffsets = new List<int>();
+            foreach (var f in files) { nameOffsets.Add((int)strings.Length); strings.Write(Encoding.UTF8.GetBytes(f.Name)); strings.WriteByte(0); }
+            var ms = new MemoryStream();
+            var w = new BinaryWriter(ms);
+            w.Write("HFS0"u8.ToArray());
+            w.Write(files.Length);
+            w.Write((int)strings.Length);
+            w.Write(0);
+            long offset = 0;
+            for (var i = 0; i < files.Length; i++)
+            {
+                w.Write(offset);
+                w.Write((long)files[i].Data.Length);
+                w.Write(nameOffsets[i]);
+                w.Write(0x200);
+                w.Write(0L);
+                w.Write(new byte[0x20]);
+                offset += files[i].Data.Length;
+            }
+            w.Write(strings.ToArray());
+            foreach (var f in files) w.Write(f.Data);
+            return ms.ToArray();
+        }
+
+        /// <summary>Cartouche : en-tête « HEAD », partition racine HFS0 → « secure » contenant les NCA.</summary>
+        public static byte[] Xci(IEnumerable<(string Name, byte[] Data)> secureFiles, bool withKeyArea = false)
+        {
+            var root = Hfs0Image(("update", Hfs0Image()), ("secure", Hfs0Image(secureFiles.ToArray())));
+            const int rootOffset = 0x200;
+            var prefix = withKeyArea ? 0x1000 : 0;
+            var image = new byte[prefix + rootOffset + root.Length];
+            "HEAD"u8.CopyTo(image.AsSpan(prefix + 0x100));
+            BinaryPrimitives.WriteInt64LittleEndian(image.AsSpan(prefix + 0x130), rootOffset);
+            root.CopyTo(image, prefix + rootOffset);
+            return image;
         }
 
         private static byte[] Ticket(KeySet keys, byte[] rightsId, byte[] titleKey)
@@ -260,7 +462,7 @@ public class GamesTests
             return image;
         }
 
-        private static byte[] NcaImage(KeySet keys, NcaContentType type, ulong programId, byte[] payload, bool isRomFs,
+        private static (byte[] Encrypted, byte[] Plain) NcaImage(KeySet keys, NcaContentType type, ulong programId, byte[] payload, bool isRomFs,
             byte[]? rightsId, byte[]? titleKey)
         {
             const int sectionStart = Nca.HeaderSize;
@@ -306,10 +508,11 @@ public class GamesTests
             storedIv.CopyTo(fs[0x140..]);
 
             payload.CopyTo(nca, sectionStart + payloadOffset);
+            SwitchCrypto.XtsNintendo(keys.HeaderKey, nca.AsSpan(0, Nca.HeaderSize), 0, encrypt: true);
+            var plain = nca.ToArray();
             var upperIv = storedIv.Reverse().ToArray();
             SwitchCrypto.Ctr(ctrKey, upperIv, sectionStart, nca.AsSpan(sectionStart, sectionLength));
-            SwitchCrypto.XtsNintendo(keys.HeaderKey, nca.AsSpan(0, Nca.HeaderSize), 0, encrypt: true);
-            return nca;
+            return (nca, plain);
         }
     }
 }

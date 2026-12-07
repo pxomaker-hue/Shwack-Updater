@@ -18,6 +18,7 @@ public sealed class Nca
     private byte[]? _ctrKey;
     private readonly KeySet _keys;
     private readonly Func<byte[], Ticket?> _ticketFor;
+    private readonly long _plainFrom;
 
     public NcaContentType ContentType => (NcaContentType)_header[0x205];
     public ulong ProgramId => BinaryPrimitives.ReadUInt64LittleEndian(_header.AsSpan(0x210));
@@ -25,8 +26,9 @@ public sealed class Nca
     public byte[] RightsId => _header.AsSpan(0x230, 16).ToArray();
     public bool HasRightsId => _header.AsSpan(0x230, 16).IndexOfAnyExcept((byte)0) >= 0;
 
-    private Nca(ReadAt read, byte[] header, KeySet keys, Func<byte[], Ticket?> ticketFor)
+    private Nca(ReadAt read, byte[] header, KeySet keys, Func<byte[], Ticket?> ticketFor, long plainFrom)
     {
+        _plainFrom = plainFrom;
         _read = read;
         _header = header;
         _keys = keys;
@@ -35,7 +37,8 @@ public sealed class Nca
 
     /// <param name="read">Lecture relative au début de la NCA.</param>
     /// <param name="ticketFor">Renvoie le ticket correspondant à un rights ID (pris dans le .nsp), ou null.</param>
-    public static Nca Open(ReadAt read, KeySet keys, Func<byte[], Ticket?> ticketFor)
+    /// <param name="plainFrom">Position à partir de laquelle les données sont déjà en clair (NCZ : 0x4000), sinon jamais.</param>
+    public static Nca Open(ReadAt read, KeySet keys, Func<byte[], Ticket?> ticketFor, long plainFrom = long.MaxValue)
     {
         var header = read(0, HeaderSize);
         if (header.Length < HeaderSize) throw new InvalidDataException("NCA tronquée.");
@@ -45,7 +48,7 @@ public sealed class Nca
             throw new InvalidDataException(magic is "NCA2" or "NCA0"
                 ? $"Format {magic} trop ancien, non pris en charge."
                 : "En-tête NCA illisible : prod.keys ne correspond pas (header_key) ou le fichier est abîmé.");
-        return new Nca(read, header, keys, ticketFor);
+        return new Nca(read, header, keys, ticketFor, plainFrom);
     }
 
     private Span<byte> FsHeader(int index) => _header.AsSpan(0x400 + index * 0x200, 0x200);
@@ -103,7 +106,9 @@ public sealed class Nca
                     var aligned = abs & ~15L;
                     var pad = (int)(abs - aligned);
                     var buffer = _read(aligned, pad + length);
-                    SwitchCrypto.Ctr(CtrKey(), upperIv, aligned, buffer);
+                    // Une NCZ fournit déjà en clair tout ce qui suit 0x4000 : on ne déchiffre que la partie avant.
+                    var encrypted = (int)Math.Clamp(_plainFrom - aligned, 0, buffer.Length);
+                    if (encrypted > 0) SwitchCrypto.Ctr(CtrKey(), upperIv, aligned, buffer.AsSpan(0, encrypted));
                     return buffer.AsSpan(pad, length).ToArray();
                 default:
                     throw new InvalidDataException($"Chiffrement de section {encryption} non pris en charge.");

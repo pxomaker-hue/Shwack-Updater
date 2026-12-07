@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Text;
 
 namespace Shwack.Core.Games;
@@ -16,6 +17,8 @@ public sealed record Nacp(string Name, string Publisher, string DisplayVersion, 
 {
     public const int Size = 0x4000;
     private const int TitleCount = 16;
+    private const int TitleSize = 0x300;
+    private const int TitlesDataFormatOffset = 0x3215;
 
     public bool HasFrench => Languages.Contains(GameLanguage.French) || Languages.Contains(GameLanguage.CanadianFrench);
 
@@ -23,14 +26,16 @@ public sealed record Nacp(string Name, string Publisher, string DisplayVersion, 
     {
         if (data.Length < 0x3070) throw new InvalidDataException("control.nacp tronqué.");
 
-        string Text(int offset, int max)
+        static string Text(byte[] buffer, int offset, int max)
         {
-            var span = data.AsSpan(offset, max);
+            var span = buffer.AsSpan(offset, max);
             var end = span.IndexOf((byte)0);
             return Encoding.UTF8.GetString(end < 0 ? span : span[..end]).Trim();
         }
 
-        var names = Enumerable.Range(0, TitleCount).Select(i => (Name: Text(i * 0x300, 0x200), Publisher: Text(i * 0x300 + 0x200, 0x100))).ToArray();
+        var titles = Titles(data);
+        var names = Enumerable.Range(0, titles.Length / TitleSize)
+            .Select(i => (Name: Text(titles, i * TitleSize, 0x200), Publisher: Text(titles, i * TitleSize + 0x200, 0x100))).ToArray();
         // Nom affiché : français s'il existe, sinon anglais, sinon le premier renseigné.
         int[] preference = [(int)GameLanguage.French, (int)GameLanguage.CanadianFrench, (int)GameLanguage.AmericanEnglish, (int)GameLanguage.BritishEnglish];
         var pick = preference.Select(i => names[i]).Concat(names).FirstOrDefault(n => n.Name.Length > 0);
@@ -38,7 +43,26 @@ public sealed record Nacp(string Name, string Publisher, string DisplayVersion, 
         var flags = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0x302C));
         var languages = Enum.GetValues<GameLanguage>().Where(l => (flags & (1u << (int)l)) != 0).ToList();
 
-        return new Nacp(pick.Name ?? "", pick.Publisher ?? "", Text(0x3060, 0x10), languages);
+        return new Nacp(pick.Name ?? "", pick.Publisher ?? "", Text(data, 0x3060, 0x10), languages);
+    }
+
+    /// <summary>
+    /// Titres par langue. Depuis le firmware 21.0.0, un jeu peut les stocker compressés (TitlesDataFormat = 1) :
+    /// taille sur 2 octets au début du NACP puis flux DEFLATE brut (à la place des 16 titres), qui donne 32 entrées de 0x300 octets.
+    /// </summary>
+    private static byte[] Titles(byte[] data)
+    {
+        if (data.Length <= TitlesDataFormatOffset || data[TitlesDataFormatOffset] != 1)
+            return data.AsSpan(0, TitleCount * TitleSize).ToArray();
+
+        var size = BinaryPrimitives.ReadUInt16LittleEndian(data);
+        if (size is 0 or > 0x2FFE) throw new InvalidDataException("Titres compressés du NACP incohérents.");
+        using var deflate = new DeflateStream(new MemoryStream(data, 2, size), CompressionMode.Decompress);
+        var titles = new byte[32 * TitleSize];
+        var read = 0;
+        int n;
+        while (read < titles.Length && (n = deflate.Read(titles, read, titles.Length - read)) > 0) read += n;
+        return titles;
     }
 
     public static string FrenchName(GameLanguage l) => l switch

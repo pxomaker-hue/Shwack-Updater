@@ -44,7 +44,7 @@ public sealed class AppCatalog
     public int Version { get; set; } = CurrentVersion;
     public List<AppCatalogEntry> Apps { get; set; } = [];
 
-    private const int CurrentVersion = 7;
+    private const int CurrentVersion = 8;
 
     /// <summary>
     /// Sources ajoutées par erreur puis retirées : supprimées des catalogues enregistrés à la migration.
@@ -153,6 +153,10 @@ public sealed class AppCatalog
             // Utile quand un jeu contient le français mais démarre dans une autre langue.
             new("nx-locale-switcher", "NX Locale Switcher", "HamletDuFromage", "nx-locale-switcher",
                 @"^nx-locale-switcher\.nro$", "switch/nx-locale-switcher.nro"),
+            // Homebrew de ce dépôt (compilé par GitHub Actions) : exporte la liste des jeux installés et leurs langues,
+            // lue ensuite par l'onglet Jeux. Les jeux installés ne sont pas lisibles depuis le PC (chiffrés par console).
+            new("shwack-export", "Shwack Export", "pxomaker-hue", "Shwack-Updater",
+                @"^shwack-export\.nro$", "switch/shwack-export/shwack-export.nro"),
         ],
     };
 }

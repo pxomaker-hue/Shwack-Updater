@@ -19,6 +19,10 @@ driver/
   Installation ponctuelle, nécessite les droits administrateur. Fourni tel quel
   par la distribution TegraRcmGUI.
 
+Bibliothèques .NET :
+  ZstdSharp.Port      Décompression zstd (fichiers .nsz / .xcz), licence MIT.
+                      Source : https://github.com/oleg-st/ZstdSharp
+
 Remarque : ces binaires proviennent de l'installation TegraRcmGUI présente sur
 cette machine. Avant toute REDISTRIBUTION publique de Shwack Updater, vérifier et
 respecter la licence de chaque composant (et les conditions du redistribuable MS).

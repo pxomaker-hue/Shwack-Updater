@@ -45,6 +45,61 @@ public static class Pfs0
     }
 }
 
+/// <summary>Conteneur HFS0 : partitions d'une cartouche (.xci).</summary>
+public static class Hfs0
+{
+    /// <summary>Liste les fichiers ; positions relatives au début du conteneur.</summary>
+    public static IReadOnlyList<Pfs0Entry> Read(ReadAt read)
+    {
+        var head = read(0, 0x10);
+        if (Encoding.ASCII.GetString(head, 0, 4) != "HFS0") throw new InvalidDataException("Partition HFS0 attendue.");
+        var count = BinaryPrimitives.ReadInt32LittleEndian(head.AsSpan(4));
+        var stringsSize = BinaryPrimitives.ReadInt32LittleEndian(head.AsSpan(8));
+        if (count is < 0 or > 4096 || stringsSize is < 0 or > 0x100000) throw new InvalidDataException("En-tête HFS0 incohérent.");
+
+        var table = read(0x10, count * 0x40 + stringsSize);
+        var strings = table.AsSpan(count * 0x40);
+        var dataStart = 0x10L + count * 0x40 + stringsSize;
+        var entries = new List<Pfs0Entry>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var e = table.AsSpan(i * 0x40, 0x40);
+            var nameOffset = BinaryPrimitives.ReadInt32LittleEndian(e[16..]);
+            if (nameOffset < 0 || nameOffset >= strings.Length) throw new InvalidDataException("Nom de fichier HFS0 hors limites.");
+            var nameBytes = strings[nameOffset..];
+            var end = nameBytes.IndexOf((byte)0);
+            entries.Add(new Pfs0Entry(Encoding.UTF8.GetString(end < 0 ? nameBytes : nameBytes[..end]),
+                dataStart + BinaryPrimitives.ReadInt64LittleEndian(e), BinaryPrimitives.ReadInt64LittleEndian(e[8..])));
+        }
+        return entries;
+    }
+}
+
+/// <summary>Cartouche (.xci / .xcz) : les jeux sont dans la partition « secure ».</summary>
+public static class Xci
+{
+    /// <summary>Vrai si l'en-tête « HEAD » est présent (avec ou sans zone de clé de 0x1000 octets en tête).</summary>
+    public static long? HeaderOffset(ReadAt read, long fileLength)
+    {
+        foreach (var start in new long[] { 0, 0x1000 })
+            if (fileLength >= start + 0x200 && Encoding.ASCII.GetString(read(start + 0x100, 4)) == "HEAD") return start;
+        return null;
+    }
+
+    /// <summary>Fichiers de la partition secure, positions absolues dans le fichier.</summary>
+    public static IReadOnlyList<Pfs0Entry> SecureEntries(ReadAt read, long start)
+    {
+        var rootOffset = start + BinaryPrimitives.ReadInt64LittleEndian(read(start + 0x130, 8));
+        var root = Hfs0.Read((o, l) => read(rootOffset + o, l));
+        var secure = root.FirstOrDefault(p => p.Name == "secure")
+            ?? throw new InvalidDataException("Partition « secure » absente de la cartouche.");
+        var secureOffset = rootOffset + secure.Offset;
+        return Hfs0.Read((o, l) => read(secureOffset + o, l))
+            .Select(e => e with { Offset = secureOffset + e.Offset })
+            .ToList();
+    }
+}
+
 /// <summary>RomFS : système de fichiers des sections de données (la NCA « control » y range control.nacp).</summary>
 public static class RomFs
 {
@@ -104,17 +159,35 @@ public sealed record Ticket(byte[] RightsId, byte[] EncryptedTitleKey, bool Pers
 
 public enum ContentMetaType : byte { Application = 0x80, Patch = 0x81, AddOnContent = 0x82, Delta = 0x83, Unknown = 0 }
 
-/// <summary>En-tête d'un fichier .cnmt (identité exacte du contenu : jeu, mise à jour, DLC, version).</summary>
-public sealed record ContentMeta(ulong TitleId, uint Version, ContentMetaType Type)
+public enum CnmtContentType : byte { Meta = 0, Program = 1, Data = 2, Control = 3, HtmlDocument = 4, LegalInformation = 5, DeltaFragment = 6 }
+
+public sealed record CnmtContent(string NcaId, CnmtContentType Type);
+
+/// <summary>Fichier .cnmt : identité exacte du contenu (jeu, mise à jour, DLC), version et liste des NCA.</summary>
+public sealed record ContentMeta(ulong TitleId, uint Version, ContentMetaType Type, IReadOnlyList<CnmtContent> Contents)
 {
+    public string? ControlNcaId => Contents.FirstOrDefault(c => c.Type == CnmtContentType.Control)?.NcaId;
+
     public static ContentMeta Parse(byte[] cnmt)
     {
         if (cnmt.Length < 0x20) throw new InvalidDataException("Fichier cnmt tronqué.");
         var type = (ContentMetaType)cnmt[0x0C];
         if (!Enum.IsDefined(type)) type = ContentMetaType.Unknown;
+        var extendedHeaderSize = BinaryPrimitives.ReadUInt16LittleEndian(cnmt.AsSpan(0x0E));
+        var count = BinaryPrimitives.ReadUInt16LittleEndian(cnmt.AsSpan(0x10));
+
+        var contents = new List<CnmtContent>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var at = 0x20 + extendedHeaderSize + i * 0x38;
+            if (at + 0x38 > cnmt.Length) break;
+            contents.Add(new CnmtContent(
+                Convert.ToHexString(cnmt.AsSpan(at + 0x20, 16)).ToLowerInvariant(),
+                (CnmtContentType)cnmt[at + 0x36]));
+        }
         return new ContentMeta(
             BinaryPrimitives.ReadUInt64LittleEndian(cnmt),
             BinaryPrimitives.ReadUInt32LittleEndian(cnmt.AsSpan(8)),
-            type);
+            type, contents);
     }
 }
