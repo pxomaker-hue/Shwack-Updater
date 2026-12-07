@@ -350,6 +350,96 @@
                     </Grid>
                 </TabItem>
 
+                <!-- Onglet Jeux : langues des .nsp, lues sur le PC -->
+                <TabItem Header="Jeux">
+                    <Grid Margin="0,12,0,0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" Margin="0,0,0,12">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                                <Button x:Name="PickGamesButton" Content="Choisir des .nsp…" Click="OnPickGames"
+                                        Style="{StaticResource AccentButton}" MinWidth="150" />
+                                <Button x:Name="PickGamesFolderButton" Content="Tout un dossier…" Click="OnPickGamesFolder" />
+                                <TextBlock x:Name="GamesSummary" VerticalAlignment="Center" Margin="4,0,0,0"
+                                           FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <TextBlock x:Name="KeysText" VerticalAlignment="Center" Margin="0,0,8,0" MaxWidth="260"
+                                           Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis" />
+                                <Button Content="prod.keys…" Click="OnPickKeys" Margin="0"
+                                        ToolTip="Fichier de clés extrait de ta console avec Lockpick_RCM" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0">
+                            <DataGrid x:Name="GamesGrid" GridLinesVisibility="Horizontal" Background="Transparent">
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="FR" Width="38">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Icon}" Foreground="{Binding Brush}" FontWeight="Bold"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="15" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTemplateColumn Header="Jeu" Width="210">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="2,6">
+                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{Binding FileName}" FontSize="11.5" TextTrimming="CharacterEllipsis"
+                                                               ToolTip="{Binding Path}" Foreground="{StaticResource TextMuted}" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTemplateColumn Header="Type" Width="110">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="2,6" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Kind}" />
+                                                    <TextBlock Text="{Binding TitleId}" FontSize="11" Foreground="{StaticResource TextMuted}" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="100">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="VerticalAlignment" Value="Center" />
+                                                <Setter Property="Foreground" Value="{StaticResource TextSecondary}" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTemplateColumn Header="Langues" Width="190">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Languages}" TextWrapping="Wrap" Margin="2,6" VerticalAlignment="Center" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTemplateColumn Header="Conseil" Width="*">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Advice}" TextWrapping="Wrap" Margin="2,6" VerticalAlignment="Center"
+                                                           Foreground="{StaticResource TextSecondary}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+
+                        <TextBlock Grid.Row="2" Margin="2,10,0,0" TextWrapping="Wrap" FontSize="12"
+                                   Foreground="{StaticResource TextMuted}"
+                                   Text="Ajoute le jeu ET sa mise à jour : le français arrive souvent avec une mise à jour. Les langues affichées sont celles que le jeu déclare. Lecture seule : rien n'est modifié ni envoyé. Les clés viennent de ta console (Lockpick_RCM → sd:/switch/prod.keys) ; Shwack n'en fournit aucune." />
+                    </Grid>
+                </TabItem>
+
                 <!-- Onglet Firmware -->
                 <TabItem Header="Firmware">
                     <Grid Margin="0,12,0,0">

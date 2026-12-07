@@ -21,6 +21,9 @@ public sealed class Settings
     /// <summary>Chemin de TegraRcmSmash.exe (le moteur d'injection de TegraRcmGUI). Détecté automatiquement s'il est vide.</summary>
     public string? TegraRcmSmashPath { get; set; }
 
+    /// <summary>Fichier prod.keys de l'utilisateur (extrait de sa console avec Lockpick_RCM). Cherché automatiquement s'il est vide.</summary>
+    public string? ProdKeysPath { get; set; }
+
     public static string AppDataDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ShwackUpdater");
 

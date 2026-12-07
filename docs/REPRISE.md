@@ -17,6 +17,8 @@ exe republié dans `publish\`.
 | `ebebafb` | Contrôle **sys-patch** dans l'analyse CFW (lecture de `config/sys-patch/log.ini`) |
 | `e8deaaf` | Onglet **Modules** (PackageManager) + 90DNS Tester, nxdumptool, CyberFoil au catalogue |
 | `49c95f9` | Message sys-patch correct quand le firmware des réglages est dépassé |
+| PR #1 | NX Locale Switcher au catalogue (catalogue v7) |
+| PR #2 | Onglet **Jeux** : langues des `.nsp` lues sur le PC (`Games/`) |
 
 ## 2. Points techniques à connaître
 
@@ -51,9 +53,21 @@ exe republié dans `publish\`.
 - L'appli **n'écrit jamais le firmware dans l'emuMMC** et **ne contient aucune URL de firmware** :
   l'utilisateur fournit la source, Daybreak installe sur la console.
 
+### Jeux (`Games/`, onglet Jeux)
+- Chaîne : `.nsp` (PFS0) → NCA (en-tête AES-XTS avec `header_key`, tweak de secteur **grand-boutiste**)
+  → section AES-CTR (clé de zone `key_area_key_application_XX`, ou clé de titre du `.tik` déchiffrée avec
+  `titlekek_XX` ; XX = génération − 1) → RomFS → `control.nacp` (langues : bits de `0x302C`, version : `0x3060`).
+  Le `.cnmt` de la NCA « meta » donne le type exact (jeu / mise à jour / DLC) et la version.
+- Clés : **uniquement le prod.keys de l'utilisateur** (Lockpick_RCM → `sd:/switch/prod.keys`, ou
+  `%USERPROFILE%\.switch\prod.keys`, ou le réglage `ProdKeysPath`). Ne jamais embarquer ni télécharger de clés.
+- Non pris en charge : NSZ compressé (message clair), XCI, tickets personnalisés, NCA2/NCA0.
+- Une clé manquante (`titlekek_13`…) = prod.keys trop ancien : refaire Lockpick_RCM après la MAJ firmware.
+
 ### Publication
 - Single-file compressé : chercher une chaîne dans l'exe ne marche pas (faux négatif) ; vérifier
   dans `src/Shwack.App/bin/Release/.../Shwack.Core.dll`.
+- Compilable et testable sous Linux (session cloud) : `apt install dotnet-sdk-10.0`, puis
+  `dotnet test tests/Shwack.Core.Tests -p:EnableWindowsTargeting=true` (la solution WPF compile aussi).
 - PowerShell 5.1 ne charge pas une DLL net10 : utiliser un petit projet console (`dotnet run`)
   pour sonder la SD avec Shwack.Core.
 
@@ -88,8 +102,6 @@ Côté code (idées, rien d'engagé) :
 - Repli sans API GitHub (pages web) pour éviter les 403 de limite de débit.
 - Afficher la date de dernière release pour repérer les projets abandonnés.
 - Contrôle « MissionControl compatible avec l'Atmosphère installé » dans l'analyse CFW.
-- Lire les langues d'un jeu (NACP des NSP de base / de mise à jour) depuis le PC, pour savoir si
-  le français arrive avec une mise à jour, sans passer par NxFileViewer ou SAK.
 
 ### Jeux en français (NSP)
 - Un jeu se lance dans la langue de la console **si** il la contient. Sinon, le français arrive

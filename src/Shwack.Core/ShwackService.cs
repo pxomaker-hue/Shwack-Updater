@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using Shwack.Core.Apps;
 using Shwack.Core.Deploy;
 using Shwack.Core.Firmware;
+using Shwack.Core.Games;
 using Shwack.Core.Packages;
 using Shwack.Core.Rcm;
 using Shwack.Core.Releases;
@@ -107,6 +108,39 @@ public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache
     public Task<FirmwarePrepResult> PrepareFirmwareAsync(string source, bool sourceIsUrl, string sdRoot,
         string? versionLabel, IProgress<string>? log = null, CancellationToken ct = default) =>
         firmware.PrepareAsync(source, sourceIsUrl, sdRoot, versionLabel, log, ct);
+
+    // ---- Jeux (.nsp) : langues ----
+
+    /// <summary>
+    /// Lit les langues de fichiers .nsp sur le PC. Les clés viennent du prod.keys de l'utilisateur
+    /// (réglage, sinon sd:/switch/prod.keys, sinon %USERPROFILE%\.switch\prod.keys).
+    /// </summary>
+    public async Task<GameScanResult> InspectGamesAsync(IReadOnlyList<string> paths, string? sdRoot,
+        IProgress<string>? log = null, CancellationToken ct = default)
+    {
+        var keysPath = KeySet.Find(settings.ProdKeysPath, sdRoot)
+            ?? throw new FileNotFoundException(
+                "prod.keys introuvable. Extrais les clés de ta console avec Lockpick_RCM (il écrit sd:/switch/prod.keys), " +
+                "puis choisis le fichier avec « prod.keys… » dans l'onglet Jeux.");
+        var keys = KeySet.Load(keysPath);
+        log?.Report($"Clés : {keysPath} ({keys.Count} clés).");
+
+        var games = new List<GameInfo>();
+        foreach (var path in paths)
+        {
+            ct.ThrowIfCancellationRequested();
+            log?.Report($"Lecture de {Path.GetFileName(path)}…");
+            games.Add(await Task.Run(() => NspInspector.Inspect(path, keys), ct));
+        }
+        return new GameScanResult(keysPath, games);
+    }
+
+    /// <summary>Fichiers .nsp / .nsz d'un dossier (sous-dossiers compris), triés par nom.</summary>
+    public static IReadOnlyList<string> FindGameFiles(string folder) =>
+        Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+            .Where(f => NspInspector.Extensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     public async Task<HekateUpdateResult> UpdateHekateAsync(string sdRoot, ReleaseInfo release,
         IProgress<string>? log = null, CancellationToken ct = default)
@@ -358,3 +392,5 @@ public sealed class ShwackService(GitHubReleaseClient github, ReleaseCache cache
                 $"Atmosphère {sd.Atmosphere.Version} ne sait pas démarrer ce firmware : mets Atmosphère à jour.");
     }
 }
+
+public sealed record GameScanResult(string KeysPath, IReadOnlyList<GameInfo> Games);
