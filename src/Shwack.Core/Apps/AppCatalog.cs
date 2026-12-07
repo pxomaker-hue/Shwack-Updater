@@ -44,7 +44,7 @@ public sealed class AppCatalog
     public int Version { get; set; } = CurrentVersion;
     public List<AppCatalogEntry> Apps { get; set; } = [];
 
-    private const int CurrentVersion = 6;
+    private const int CurrentVersion = 7;
 
     /// <summary>
     /// Sources ajoutées par erreur puis retirées : supprimées des catalogues enregistrés à la migration.
@@ -149,6 +149,10 @@ public sealed class AppCatalog
                 @"^NXThemesInstaller\.nro$", "switch/Switch_themes_Installer/NXThemesInstaller.nro"),
             new("themezer-nx", "Themezer-NX", "ThemezerNX", "Themezer-NX",
                 @"^themezer-nx\.nro$", "switch/ThemezerNX/themezer-nx.nro"),
+            // Force la langue (et la région) d'un jeu, titre par titre, via la surcharge de réglages d'Atmosphère.
+            // Utile quand un jeu contient le français mais démarre dans une autre langue.
+            new("nx-locale-switcher", "NX Locale Switcher", "HamletDuFromage", "nx-locale-switcher",
+                @"^nx-locale-switcher\.nro$", "switch/nx-locale-switcher.nro"),
         ],
     };
 }

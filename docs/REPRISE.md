@@ -21,7 +21,7 @@ exe republié dans `publish\`.
 ## 2. Points techniques à connaître
 
 ### Catalogue d'applis (`Apps/AppCatalog.cs`)
-- `CurrentVersion = 6`. Monter ce numéro ajoute les nouvelles entrées par défaut au catalogue
+- `CurrentVersion = 7`. Monter ce numéro ajoute les nouvelles entrées par défaut au catalogue
   sauvegardé de l'utilisateur ; `RetiredIds` en retire (ex. `sigpatches-updater`).
 - Entrées : id, nom, owner/repo GitHub, regex de l'asset, chemin sur la SD, `ZipEntryPattern`
   si l'asset est un zip, `AllowPrerelease`.
@@ -88,3 +88,12 @@ Côté code (idées, rien d'engagé) :
 - Repli sans API GitHub (pages web) pour éviter les 403 de limite de débit.
 - Afficher la date de dernière release pour repérer les projets abandonnés.
 - Contrôle « MissionControl compatible avec l'Atmosphère installé » dans l'analyse CFW.
+- Lire les langues d'un jeu (NACP des NSP de base / de mise à jour) depuis le PC, pour savoir si
+  le français arrive avec une mise à jour, sans passer par NxFileViewer ou SAK.
+
+### Jeux en français (NSP)
+- Un jeu se lance dans la langue de la console **si** il la contient. Sinon, le français arrive
+  souvent avec la **mise à jour** : installer le NSP d'update (même titleId, suffixe `800`).
+- Vérifier les langues côté PC : NxFileViewer, Switch Army Knife (outils PC, hors catalogue Shwack).
+- **NX Locale Switcher** (catalogue v7) force la langue/région d'un jeu titre par titre via
+  la surcharge de réglages d'Atmosphère, quand le jeu contient le français mais démarre en anglais.
