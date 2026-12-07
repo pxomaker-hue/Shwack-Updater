@@ -13,9 +13,16 @@ homebrews (.nro) et des modules système, préparation d'un firmware pour Daybre
 | **CFW** | Analyse la SD (Hekate, Atmosphère, emuMMC, sys-patch, fichiers parasites…) sous forme de lignes OK / Avertissement / Erreur. Met à jour Hekate et Atmosphère, prépare le payload, injecte Hekate via RCM. |
 | **Applis** | Découvre les `.nro` de `switch/`, lit leur version (NACP), compare à la dernière release GitHub du catalogue, installe / met à jour / désinstalle (avec sauvegarde). |
 | **Modules** | Modules système et overlays (sys-patch, Ultrahand, sys-clk, MissionControl, Status Monitor) : version installée, dernière version, installation depuis le zip officiel. |
+| **Jeux** | Lit sur le PC les langues déclarées par des `.nsp` (jeu, mise à jour, DLC) avec le `prod.keys` de l'utilisateur, et dit si le français est inclus ou arrive avec une mise à jour. Lecture seule. |
 | **Firmware** | Prépare un firmware pour Daybreak depuis un dossier, un zip ou une URL **fournie par l'utilisateur** → copie dans `sd:/firmware/<version>/`. L'installation se fait sur la console avec Daybreak. |
 
 ## Compiler, tester, publier
+
+**Le plus simple : double-cliquer sur `compiler.bat`** (à la racine du dépôt). Il vérifie que Shwack est fermé,
+fait un `git pull`, compile, lance les tests puis publie `publish\Shwack.App.exe`, et s'arrête à la première erreur.
+`compiler.bat nopull` saute le `git pull`.
+
+À la main :
 
 ```powershell
 dotnet build ShwackUpdater.sln
@@ -40,9 +47,10 @@ src/Shwack.Core/          Logique métier, sans UI (testée)
   Apps/                   Catalogue d'applis (+ migration par version), scan / MAJ / désinstallation des .nro
   Packages/               Catalogue et installation des modules système, manifeste config/shwack-updater/packages.json
   Firmware/               Préparation de firmware pour Daybreak
+  Games/                  Lecture des .nsp (PFS0 → NCA → control.nacp / .cnmt) pour les langues d'un jeu
   Rcm/                    Détection de la console en RCM, lancement de TegraRcmSmash
 src/Shwack.App/           UI WPF (MainWindow, thème Switch néon), outils tiers dans tools/
-tests/Shwack.Core.Tests/  xUnit (92 tests)
+tests/Shwack.Core.Tests/  xUnit (103 tests)
 ```
 
 ### Principes de sécurité du code

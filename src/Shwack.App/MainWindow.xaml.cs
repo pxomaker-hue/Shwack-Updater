@@ -9,6 +9,7 @@ using Microsoft.Win32;
 using Shwack.Core;
 using Shwack.Core.Apps;
 using Shwack.Core.Deploy;
+using Shwack.Core.Games;
 using Shwack.Core.Packages;
 using Shwack.Core.Rcm;
 using Shwack.Core.Sd;
@@ -114,6 +115,27 @@ public sealed record PackageRowView(PackageStatus Status)
     };
 }
 
+/// <summary>Une ligne du tableau des jeux (.nsp) : le français est-il présent ?</summary>
+public sealed record GameRowView(GameInfo Game, string Advice)
+{
+    public string Name => Game.Name;
+    public string FileName => Game.FileName;
+    public string Path => Game.Path;
+    public string Kind => Game.KindText;
+    public string TitleId => Game.TitleIdText;
+    public string Version => Game.VersionText;
+    public string Languages => Game.LanguagesText;
+
+    public string Icon => Game.HasFrench switch { true => "✔", false => "✖", null => Game.Error is null ? "•" : "⚠" };
+
+    public Brush Brush => Game.HasFrench switch
+    {
+        true => Brushes.SeaGreen,
+        false => Brushes.Firebrick,
+        null => Game.Error is null ? Brushes.Gray : Brushes.DarkOrange,
+    };
+}
+
 public partial class MainWindow : Window
 {
     private readonly Settings _settings = Settings.Load();
@@ -123,6 +145,7 @@ public partial class MainWindow : Window
     private Analysis? _analysis;
     private IReadOnlyList<AppStatus> _appStatuses = [];
     private IReadOnlyList<PackageStatus> _packageStatuses = [];
+    private List<GameInfo> _games = [];
     private RcmState _rcmState = RcmState.Absent;
     private bool _busy;
 
@@ -135,6 +158,7 @@ public partial class MainWindow : Window
         FirmwareBox.Text = _settings.EmuMmcFirmware ?? "";
         ShowDirs();
         RefreshDrives();
+        ShowKeys();
 
         // Surveille en continu l'arrivée/le départ d'une console en RCM.
         _rcmTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -548,6 +572,73 @@ public partial class MainWindow : Window
         });
     }
 
+    // ---- Jeux : langues des .nsp ----
+
+    private void ShowKeys()
+    {
+        var found = KeySet.Find(_settings.ProdKeysPath, SelectedSd);
+        KeysText.Text = found ?? "prod.keys introuvable";
+        KeysText.ToolTip = found ?? "Extrais les clés de ta console avec Lockpick_RCM (sd:/switch/prod.keys), puis choisis le fichier.";
+    }
+
+    private void OnPickKeys(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Fichier prod.keys (extrait de ta console avec Lockpick_RCM)",
+            Filter = "Clés (*.keys)|*.keys|Tous les fichiers (*.*)|*.*",
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        _settings.ProdKeysPath = dialog.FileName;
+        _settings.Save();
+        ShowKeys();
+        Log($"Clés : {dialog.FileName}");
+    }
+
+    private async void OnPickGames(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Jeux et mises à jour (.nsp)",
+            Filter = "Jeux Switch (*.nsp;*.nsz)|*.nsp;*.nsz|Tous les fichiers (*.*)|*.*",
+            Multiselect = true,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        await InspectGamesAsync(dialog.FileNames);
+    }
+
+    private async void OnPickGamesFolder(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "Dossier contenant des .nsp (sous-dossiers compris)" };
+        if (dialog.ShowDialog(this) != true) return;
+        var files = ShwackService.FindGameFiles(dialog.FolderName);
+        if (files.Count == 0) { Log($"Aucun .nsp dans {dialog.FolderName}."); return; }
+        await InspectGamesAsync(files);
+    }
+
+    private async Task InspectGamesAsync(IReadOnlyList<string> files)
+    {
+        await RunBusy(async () =>
+        {
+            var result = await _service.InspectGamesAsync(files, SelectedSd, _log);
+            // On ajoute à la liste (en remplaçant un fichier déjà lu) pour pouvoir croiser jeu de base et mise à jour.
+            foreach (var g in result.Games)
+            {
+                _games.RemoveAll(x => string.Equals(x.Path, g.Path, StringComparison.OrdinalIgnoreCase));
+                _games.Add(g);
+            }
+            _games = _games.OrderBy(g => g.BaseTitleId ?? ulong.MaxValue).ThenBy(g => g.Kind).ThenBy(g => g.FileName).ToList();
+            GamesGrid.ItemsSource = _games.Select(g => new GameRowView(g, NspInspector.Advice(g, _games))).ToList();
+
+            var withFrench = _games.Count(g => g.HasFrench == true);
+            var errors = _games.Count(g => g.Error is not null);
+            GamesSummary.Text = $"{_games.Count} fichier(s) · {withFrench} avec le français" + (errors > 0 ? $" · {errors} illisible(s)" : "");
+            foreach (var g in result.Games.Where(g => g.Error is not null)) Log($"⚠ {g.FileName} : {g.Error}");
+            Log("Lecture des jeux terminée.");
+        });
+        ShowKeys();
+    }
+
     // ---- Utilitaires ----
 
     private void Report(DeployResult r)
@@ -595,6 +686,9 @@ public partial class MainWindow : Window
         PrepFwUrlButton.IsEnabled = !b;
         PrepFwFolderButton.IsEnabled = !b;
         PrepFwZipButton.IsEnabled = !b;
+
+        PickGamesButton.IsEnabled = !b;
+        PickGamesFolderButton.IsEnabled = !b;
     }
 
     private bool HasIntegrityProblem() =>
