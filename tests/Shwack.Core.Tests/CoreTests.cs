@@ -275,6 +275,7 @@ public class AppTests
         Assert.DoesNotContain(migrated.Apps, a => a.Id == "sigpatches-updater");
         Assert.Contains(migrated.Apps, a => a.Id == "mon-appli");       // entrée perso conservée
         Assert.Contains(migrated.Apps, a => a.Id == "aio-switch-updater"); // défauts ajoutés
+        Assert.Contains(migrated.Apps, a => a.Id == "nx-locale-switcher"); // ajouté en version 7
         Assert.True(migrated.Version > 3);
         Assert.DoesNotContain(AppCatalog.Default().Apps, a => AppCatalog.RetiredIds.Contains(a.Id));
     }
