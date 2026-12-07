@@ -1,0 +1,90 @@
+# Notes de reprise — Shwack Updater
+
+État au **07/12/2026**, commit `49c95f9` (+ cette doc). Arbre propre, 92 tests verts,
+exe republié dans `publish\`.
+
+## 1. Historique des commits
+
+| Commit | Contenu |
+|---|---|
+| `24a8f8d` | Initial : analyse SD, MAJ Hekate/Atmosphère, injection RCM via TegraRcmSmash |
+| `29027af` | Thème Switch néon + gestionnaire de homebrews (.nro) |
+| `1f359b9` | Icône + publication autonome (single-file) |
+| `995e49b` | Applis : liste par découverte de la carte SD (et plus seulement le catalogue) |
+| `cdf421f` | Onglet **Firmware** : préparation pour Daybreak (dossier / zip / URL) |
+| `65966ad` | **Désinstallation** d'applis (+ ajout de Sigpatches Updater, retiré ensuite) |
+| `5972d19` | Retrait de Sigpatches Updater (abandonné depuis 2020) via `RetiredIds` |
+| `ebebafb` | Contrôle **sys-patch** dans l'analyse CFW (lecture de `config/sys-patch/log.ini`) |
+| `e8deaaf` | Onglet **Modules** (PackageManager) + 90DNS Tester, nxdumptool, CyberFoil au catalogue |
+| `49c95f9` | Message sys-patch correct quand le firmware des réglages est dépassé |
+
+## 2. Points techniques à connaître
+
+### Catalogue d'applis (`Apps/AppCatalog.cs`)
+- `CurrentVersion = 6`. Monter ce numéro ajoute les nouvelles entrées par défaut au catalogue
+  sauvegardé de l'utilisateur ; `RetiredIds` en retire (ex. `sigpatches-updater`).
+- Entrées : id, nom, owner/repo GitHub, regex de l'asset, chemin sur la SD, `ZipEntryPattern`
+  si l'asset est un zip, `AllowPrerelease`.
+- **Avant d'ajouter une appli : vérifier que le dépôt est maintenu** (dernière release récente,
+  compatible avec l'Atmosphère courant). Exclus volontairement : `ldn_mitm` (Atmosphère ≤ 1.11.1,
+  risque de crash au boot), Tesla Menu (remplacé par Ultrahand), sigpatches statiques (morts).
+
+### Modules (`Packages/PackageManager.cs`)
+- Version installée : NACP de l'overlay `.ovl` (format NRO : magic `NRO0` à 0x10, taille à 0x18,
+  section ASET, version texte du NACP à +0x3060), sinon manifeste `config/shwack-updater/packages.json`.
+- MissionControl n'a pas d'overlay → version via manifeste uniquement, et **doit correspondre à la
+  version d'Atmosphère** (avertissement affiché).
+
+### sys-patch (`Sd/SysPatch.cs`, `ShwackService.SysPatchRow`)
+- TitleId `420000000000000B`, `atmosphere/contents/<id>/flags/boot2.flag` requis.
+- Log : sections `[fs]`, `[es]`, `[ldr]` critiques ; valeurs Patched / Skipped / Disabled / Unpatched.
+  Une valeur *Unpatched* critique = les jeux ne démarrent pas → Erreur + « mets sys-patch à jour ».
+- Après chaque mise à jour de firmware : **lire ce log en premier** si les jeux ne se lancent plus.
+
+### GitHub
+- API non authentifiée : 60 requêtes/heure → erreurs 403 si on scanne beaucoup. Contournement
+  possible (pas encore implémenté) : pages web (`/releases/latest`, `/releases/expanded_assets/<tag>`).
+
+### Firmware (`Firmware/FirmwarePrep.cs`)
+- Dossier choisi = celui qui contient le plus de `.nca` ; avertissement sous 20 `.nca`.
+- Version détectée dans le nom (`\d+\.\d+\.\d+`) ou saisie.
+- L'appli **n'écrit jamais le firmware dans l'emuMMC** et **ne contient aucune URL de firmware** :
+  l'utilisateur fournit la source, Daybreak installe sur la console.
+
+### Publication
+- Single-file compressé : chercher une chaîne dans l'exe ne marche pas (faux négatif) ; vérifier
+  dans `src/Shwack.App/bin/Release/.../Shwack.Core.dll`.
+- PowerShell 5.1 ne charge pas une DLL net10 : utiliser un petit projet console (`dotnet run`)
+  pour sonder la SD avec Shwack.Core.
+
+## 3. Règles du projet (à respecter)
+
+- Réponses / UI en **français**.
+- **Ne jamais réimplémenter l'exploit RCM** : orchestrer TegraRcmSmash uniquement.
+- Ne jamais écrire de firmware dans l'emuMMC depuis le PC ; ne pas coder en dur de source de firmware.
+- Ne pas intégrer, rechercher ni configurer de **magasins tiers** (shops) ; usage légitime OK
+  (ex. serveur AeroFoil pour ses propres dumps).
+- Ne jamais proposer de retirer le blocage 90DNS / hosts des serveurs Nintendo.
+- Commits en français, terminés par `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+
+## 4. État de la console (référence)
+
+- Hekate 6.5.5, Atmosphère 1.12.2, **emuMMC fichier** (`emuMMC/SD00`), firmware **23.0.1**.
+- sys-patch 1.6.3.0 (mis à jour depuis 1.5.6, qui empêchait les jeux de démarrer après la MAJ
+  firmware ; ancienne version sauvegardée dans `V:\HACK SWITCH\Sauvegardes`), `boot2.flag` présent.
+- Installés et à jour : Ultrahand 2.6.5, sys-clk 2.0.2. Non installés : MissionControl, Status Monitor.
+- Daybreak a réinstallé le firmware (thème personnalisé supprimé après un crash post-MAJ).
+- hbmenu : **R + Album** = mode applet ; **R + lancer un jeu** = pleine RAM (nécessaire pour certaines applis).
+- La lettre de la SD change (D:, F:…) : toujours vérifier avant d'agir.
+
+## 5. À faire / pistes
+
+Côté utilisateur :
+- [ ] Mettre le firmware des réglages Shwack à **23.0.1** (il indique encore 20.5.0).
+- [ ] Supprimer le `hekate_ctcaer_6.5.5.bin` qui traîne à la racine de la SD.
+- [ ] **Faire une sauvegarde NAND** (Hekate → Tools → Backup eMMC : BOOT0/1 + rawnand) — aucune n'existe.
+
+Côté code (idées, rien d'engagé) :
+- Repli sans API GitHub (pages web) pour éviter les 403 de limite de débit.
+- Afficher la date de dernière release pour repérer les projets abandonnés.
+- Contrôle « MissionControl compatible avec l'Atmosphère installé » dans l'analyse CFW.
