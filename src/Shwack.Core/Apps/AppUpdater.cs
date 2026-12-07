@@ -170,7 +170,26 @@ public sealed class AppUpdater(GitHubReleaseClient github, ReleaseCache cache, S
         log?.Report($"Installation de {status.Name} {status.Release.Tag} → {target}…");
 
         var files = new List<DeployFile> { new(target, () => File.OpenRead(nroPath)) };
+
+        // Fichier compagnon de la même release (ex. traduction de DBI), posé dans le dossier du .nro.
+        if (status.Entry.CompanionAssetPattern is { } companionPattern && status.Entry.CompanionFileName is { } companionName)
+        {
+            var rx = new Regex(companionPattern, RegexOptions.IgnoreCase);
+            var companion = status.Release.Assets.FirstOrDefault(a => rx.IsMatch(a.Name))
+                ?? throw new InvalidDataException($"{status.Name} : la release {status.Release.Tag} ne contient pas de fichier « {companionPattern} ».");
+            var companionPath = await cache.GetAsync(repo, status.Release.Tag, companion, log, ct);
+            var companionTarget = CompanionTarget(target, companionName);
+            log?.Report($"+ {companion.Name} → {companionTarget}");
+            files.Add(new DeployFile(companionTarget, () => File.OpenRead(companionPath)));
+        }
         return await Task.Run(() => Deployer.Deploy(sdRoot, files, settings.BackupDir, $"appli-{status.Entry.Id}"), ct);
+    }
+
+    /// <summary>Chemin du fichier compagnon : même dossier que le .nro.</summary>
+    internal static string CompanionTarget(string nroTarget, string fileName)
+    {
+        var folder = Path.GetDirectoryName(Deployer.Normalize(nroTarget))?.Replace('\\', '/');
+        return string.IsNullOrEmpty(folder) ? fileName : $"{folder}/{fileName}";
     }
 
     /// <summary>

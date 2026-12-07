@@ -16,6 +16,8 @@ namespace Shwack.Core.Apps;
 /// <param name="ZipEntryPattern">Si l'asset est un .zip : regex de l'entrée .nro à en extraire. Null si l'asset est déjà un .nro.</param>
 /// <param name="DateVersioned">Vrai si le dépôt tague par date (ex. "12/02/2025") : la comparaison numérique est trompeuse, on signale « à vérifier ».</param>
 /// <param name="AllowPrerelease">Vrai si le dépôt ne publie que des pré-releases (ex. un outil en bêta) : on les accepte pour ce dépôt.</param>
+/// <param name="CompanionAssetPattern">Regex d'un second asset de la même release à installer à côté du .nro (ex. fichier de traduction), ou null.</param>
+/// <param name="CompanionFileName">Nom à donner à ce second fichier dans le dossier du .nro (ex. « translation.bin »).</param>
 public sealed record AppCatalogEntry(
     string Id,
     string Name,
@@ -25,7 +27,9 @@ public sealed record AppCatalogEntry(
     string InstallPath,
     string? ZipEntryPattern = null,
     bool DateVersioned = false,
-    bool AllowPrerelease = false)
+    bool AllowPrerelease = false,
+    string? CompanionAssetPattern = null,
+    string? CompanionFileName = null)
 {
     /// <summary>Nom de fichier attendu du .nro (dernier segment du chemin d'installation). Sert à relier une appli découverte à sa source.</summary>
     [JsonIgnore]
@@ -44,7 +48,7 @@ public sealed class AppCatalog
     public int Version { get; set; } = CurrentVersion;
     public List<AppCatalogEntry> Apps { get; set; } = [];
 
-    private const int CurrentVersion = 8;
+    private const int CurrentVersion = 9;
 
     /// <summary>
     /// Sources ajoutées par erreur puis retirées : supprimées des catalogues enregistrés à la migration.
@@ -52,6 +56,14 @@ public sealed class AppCatalog
     /// </summary>
     internal static readonly IReadOnlySet<string> RetiredIds =
         new HashSet<string>(["sigpatches-updater"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Sources dont la définition a changé : à la migration depuis une version antérieure à celle indiquée,
+    /// l'entrée enregistrée est remplacée par celle par défaut.
+    /// dbi (v9) : DBI n'est plus qu'en russe depuis la v6xx ; on prend la version traduite de DBIPatcher, en français.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, int> ReplacedIds =
+        new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["dbi"] = 9 };
 
     /// <summary>Chemin du fichier catalogue éditable (%AppData%\ShwackUpdater\apps.json).</summary>
     public static string FilePath => Path.Combine(Settings.AppDataDir, "apps.json");
@@ -82,10 +94,15 @@ public sealed class AppCatalog
     {
         if (loaded.Version >= CurrentVersion) return loaded;
 
+        var defaults = Default().Apps;
         loaded.Apps.RemoveAll(a => RetiredIds.Contains(a.Id));
+        for (var i = 0; i < loaded.Apps.Count; i++)
+            if (ReplacedIds.TryGetValue(loaded.Apps[i].Id, out var since) && loaded.Version < since &&
+                defaults.FirstOrDefault(d => d.Id.Equals(loaded.Apps[i].Id, StringComparison.OrdinalIgnoreCase)) is { } replacement)
+                loaded.Apps[i] = replacement;
 
         var ids = loaded.Apps.Select(a => a.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var e in Default().Apps)
+        foreach (var e in defaults)
             if (ids.Add(e.Id)) loaded.Apps.Add(e);
 
         loaded.Version = CurrentVersion;
@@ -117,8 +134,11 @@ public sealed class AppCatalog
                 @"^ftpd\.nro$", "switch/ftpd.nro"),
             new("checkpoint", "Checkpoint", "BernardoGiordano", "Checkpoint",
                 @"^Checkpoint\.nro$", "switch/Checkpoint/Checkpoint.nro"),
-            new("dbi", "DBI", "rashevskyv", "dbi",
-                @"^DBI\.nro$", "switch/DBI.nro"),
+            // DBI d'origine (rashevskyv/dbi) : russe seulement depuis la v6xx. DBIPatcher publie le même DBI.nro
+            // patché + un fichier de traduction par langue, à poser à côté sous le nom translation.bin.
+            new("dbi", "DBI (en français)", "rashevskyv", "DBIPatcher",
+                @"^DBI\.nro$", "switch/DBI/DBI.nro",
+                CompanionAssetPattern: @"^translation_fr\.bin$", CompanionFileName: "translation.bin"),
             new("sphaira", "sphaira", "ITotalJustice", "sphaira",
                 @"^sphaira\.zip$", "switch/sphaira/sphaira.nro", ZipEntryPattern: @"(^|/)sphaira\.nro$"),
             new("moonlight", "Moonlight", "XITRIX", "Moonlight-Switch",

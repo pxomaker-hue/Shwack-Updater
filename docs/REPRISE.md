@@ -24,10 +24,14 @@ exe republié dans `publish\`.
 ## 2. Points techniques à connaître
 
 ### Catalogue d'applis (`Apps/AppCatalog.cs`)
-- `CurrentVersion = 7`. Monter ce numéro ajoute les nouvelles entrées par défaut au catalogue
+- `CurrentVersion = 9`. Monter ce numéro ajoute les nouvelles entrées par défaut au catalogue
   sauvegardé de l'utilisateur ; `RetiredIds` en retire (ex. `sigpatches-updater`).
 - Entrées : id, nom, owner/repo GitHub, regex de l'asset, chemin sur la SD, `ZipEntryPattern`
   si l'asset est un zip, `AllowPrerelease`.
+- `ReplacedIds` (id → version) : remplace une entrée enregistrée dont la définition a changé.
+  Ex. `dbi` (v9) : DBI d'origine en russe seulement depuis la v6xx → **DBIPatcher** (`rashevskyv/DBIPatcher`) :
+  `DBI.nro` + `translation_fr.bin` de la MÊME release, posé à côté sous le nom `translation.bin`
+  (`CompanionAssetPattern` / `CompanionFileName`). Traduction et DBI.nro doivent venir de la même release.
 - **Avant d'ajouter une appli : vérifier que le dépôt est maintenu** (dernière release récente,
   compatible avec l'Atmosphère courant). Exclus volontairement : `ldn_mitm` (Atmosphère ≤ 1.11.1,
   risque de crash au boot), Tesla Menu (remplacé par Ultrahand), sigpatches statiques (morts).

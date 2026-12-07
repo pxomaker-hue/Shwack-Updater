@@ -281,6 +281,32 @@ public class AppTests
         Assert.DoesNotContain(AppCatalog.Default().Apps, a => AppCatalog.RetiredIds.Contains(a.Id));
     }
 
+    [Fact]
+    public void Migration_replaces_russian_dbi_by_the_french_build()
+    {
+        var oldDbi = new AppCatalogEntry("dbi", "DBI", "rashevskyv", "dbi", @"^DBI\.nro$", "switch/DBI.nro");
+        var migrated = AppCatalog.Migrate(new AppCatalog { Version = 8, Apps = [oldDbi] }, save: false);
+
+        var dbi = Assert.Single(migrated.Apps, a => a.Id == "dbi");
+        Assert.Equal("DBIPatcher", dbi.Repo);
+        Assert.Equal("DBI.nro", dbi.NroFileName); // toujours relié au DBI.nro déjà présent sur la carte
+        Assert.Matches(dbi.CompanionAssetPattern!, "translation_fr.bin");
+        Assert.DoesNotMatch(dbi.CompanionAssetPattern!, "translation_frca.bin");
+        Assert.Equal("translation.bin", dbi.CompanionFileName);
+
+        // Un catalogue déjà en v9 garde la personnalisation de l'utilisateur.
+        var custom = oldDbi with { CompanionAssetPattern = "^translation_en\\.bin$" };
+        var kept = AppCatalog.Migrate(new AppCatalog { Version = 9, Apps = [custom] }, save: false);
+        Assert.Equal("dbi", Assert.Single(kept.Apps).Repo);
+    }
+
+    [Theory]
+    [InlineData("switch/DBI/DBI.nro", "switch/DBI/translation.bin")]
+    [InlineData("switch/DBI.nro", "switch/translation.bin")]
+    [InlineData("switch\\DBI\\DBI.nro", "switch/DBI/translation.bin")]
+    public void Companion_file_goes_next_to_the_nro(string nro, string expected) =>
+        Assert.Equal(expected, AppUpdater.CompanionTarget(nro, "translation.bin"));
+
     private static (string Root, string Sd, string Backups) UninstallFixture()
     {
         var root = Directory.CreateTempSubdirectory("shwack-uninstall-").FullName;
