@@ -18,6 +18,12 @@ homebrews (.nro) et des modules système, préparation d'un firmware pour Daybre
 
 ## Compiler, tester, publier
 
+**Le plus simple : double-cliquer sur `compiler.bat`** (à la racine du dépôt). Il vérifie que Shwack est fermé,
+fait un `git pull`, compile, lance les tests puis publie `publish\Shwack.App.exe`, et s'arrête à la première erreur.
+`compiler.bat nopull` saute le `git pull`.
+
+À la main :
+
 ```powershell
 dotnet build ShwackUpdater.sln
 dotnet test tests/Shwack.Core.Tests
